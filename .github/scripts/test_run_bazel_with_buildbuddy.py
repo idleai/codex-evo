@@ -319,7 +319,11 @@ class RunBazelWithBuildBuddyTest(unittest.TestCase):
         self.assertIn(cpu, defaults)
         self.assertIn(heap, defaults)
         explicit = run_bazel_with_buildbuddy.startup_args(
-            ["--host_jvm_args=-XX:ActiveProcessorCount=2", "--host_jvm_args=-Xmx1g", "test"],
+            [
+                "--host_jvm_args=-XX:ActiveProcessorCount=2",
+                "--host_jvm_args=-Xmx1g",
+                "test",
+            ],
             env,
         )
         self.assertNotIn(cpu, explicit)
