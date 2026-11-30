@@ -72,12 +72,14 @@ jobs:
           ./.github/scripts/run-bazel-ci.sh -- test --test_output=all -- //codex-rs/utils/absolute-path:absolute-path-unit-tests
       - name: Check cache reuse
         run: |
+          bazel --output_base="$BAZEL_OUTPUT_BASE" shutdown
+          fresh_base="$(mktemp -d "$RUNNER_TEMP/bazel-cache-check.XXXXXXXX")"
           cache_args=()
           if [[ -n "${IDLE_CI_REMOTE_CACHE:-}" ]]; then
             cache_args+=(--disk_cache=)
           fi
           ./.github/scripts/run_bazel_with_buildbuddy.py \
-            --output_base="$RUNNER_TEMP/bazel-cache-check" \
+            --output_base="$fresh_base" \
             test --config=ci-bazel --nocache_test_results --test_output=all \
             "${cache_args[@]}" \
             -- //codex-rs/utils/absolute-path:absolute-path-unit-tests
