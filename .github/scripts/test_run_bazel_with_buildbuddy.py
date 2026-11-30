@@ -307,6 +307,32 @@ class RunBazelWithBuildBuddyTest(unittest.TestCase):
             ["fake-bazel", "info", "execution_root"],
         )
 
+    def test_native_linux_bounds_bazel_server_without_overriding_limits(self) -> None:
+        env = {
+            "GITHUB_ACTIONS": "true",
+            "RUNNER_ENVIRONMENT": "self-hosted",
+            "RUNNER_OS": "Linux",
+        }
+        cpu = "--host_jvm_args=-XX:ActiveProcessorCount=4"
+        heap = "--host_jvm_args=-Xmx1536m"
+        defaults = run_bazel_with_buildbuddy.startup_args(["query"], env)
+        self.assertIn(cpu, defaults)
+        self.assertIn(heap, defaults)
+        explicit = run_bazel_with_buildbuddy.startup_args(
+            ["--host_jvm_args=-XX:ActiveProcessorCount=2", "--host_jvm_args=-Xmx1g", "test"],
+            env,
+        )
+        self.assertNotIn(cpu, explicit)
+        self.assertNotIn(heap, explicit)
+        for other in (
+            {"RUNNER_ENVIRONMENT": "github-hosted"},
+            {"RUNNER_OS": "macOS"},
+            {"GITHUB_ACTIONS": "false"},
+        ):
+            limits = run_bazel_with_buildbuddy.startup_args(["test"], env | other)
+            self.assertNotIn(cpu, limits)
+            self.assertNotIn(heap, limits)
+
     def test_bazel_command_normalizes_github_actions_startup_options(self) -> None:
         env = {
             "BAZEL_OUTPUT_USER_ROOT": "/tmp/bazel-output",

@@ -45,6 +45,16 @@ def startup_args(args: Sequence[str], env: Mapping[str, str]) -> list[str]:
     configured_startup_args = args[:command_idx]
     injected_args = []
 
+    if (
+        env.get("GITHUB_ACTIONS") == "true"
+        and env.get("RUNNER_ENVIRONMENT") == "self-hosted"
+        and env.get("RUNNER_OS") == "Linux"
+    ):
+        for prefix, value in (("-XX:ActiveProcessorCount=", "4"), ("-Xmx", "1536m")):
+            option = f"--host_jvm_args={prefix}"
+            if not any(arg.startswith(option) for arg in configured_startup_args):
+                injected_args.append(option + value)
+
     output_user_root = env.get("BAZEL_OUTPUT_USER_ROOT")
     if output_user_root and not any(
         arg.startswith("--output_user_root=") for arg in configured_startup_args
