@@ -352,7 +352,7 @@ assert_matches = "1.5.0"
 async-channel = "2.3.1"
 async-io = "2.6.0"
 async-stream = "0.3.6"
-aws-config = "1"
+aws-config = "1.13.4"
 aws-credential-types = "1"
 aws-sigv4 = "1"
 aws-smithy-runtime-api = { version = "1", features = ["client", "http-1x"] }
@@ -424,9 +424,8 @@ keyring = { version = "3.6", default-features = false }
 landlock = "0.4.4"
 lazy_static = "1"
 libc = "0.2.182"
-# Keep SQLx's bundled SQLite on a version containing the WAL-reset corruption fix:
-# https://www.sqlite.org/wal.html#the_wal_reset_bug
-libsqlite3-sys = { version = "0.37", default-features = false }
+# Keep SQLx's bundled SQLite on a version with the WAL-reset and WAL page-size fixes.
+libsqlite3-sys = { version = "0.39.1", default-features = false }
 linkify = "0.11"
 log = "0.4"
 lru = "0.18.2"
@@ -503,7 +502,7 @@ symphonia = { version = "0.6.0", default-features = false, features = [
     "wav",
 ] }
 # Keep SQLx versions in sync; when bumping, audit the SQLite constructor deny list in clippy.toml.
-sqlx = { version = "=0.9.0", default-features = false, features = [
+sqlx = { version = "=0.9.1", default-features = false, features = [
     "chrono",
     "json",
     "migrate",
@@ -514,9 +513,9 @@ sqlx = { version = "=0.9.0", default-features = false, features = [
     "uuid",
 ] }
 # Derives and migration embedding do not need query macros or a host SQLite driver.
-sqlx-macros = { version = "=0.9.0", default-features = false, features = ["derive", "migrate"] }
+sqlx-macros = { version = "=0.9.1", default-features = false, features = ["derive", "migrate"] }
 # Preserve the target driver's query-description support without building it on the host.
-sqlx-sqlite = { version = "=0.9.0", default-features = false, features = ["offline"] }
+sqlx-sqlite = { version = "=0.9.1", default-features = false, features = ["offline"] }
 starlark = { version = "0.14.2", default-features = false }
 strum = "0.27.2"
 strum_macros = "0.28.0"
@@ -672,13 +671,12 @@ inherits = "test"
 opt-level = 0
 
 [patch.crates-io]
+rama-dns = { path = "../third_party/vendor/rama-dns" }
 # Expose the transitive legacy path to Bazel's workspace graph resolver.
 kem = { path = "../third_party/vendor/kem" }
 ml-kem = { path = "../third_party/vendor/ml-kem" }
 rtc-dtls = { path = "../third_party/vendor/rtc-dtls" }
 rtc-shared = { path = "../third_party/vendor/rtc-shared" }
-# Preserve AWS login while using the fixed RustCrypto release.
-aws-config = { path = "../third_party/vendor/aws-config" }
 # Uncomment to debug local changes.
 # ratatui = { path = "../../ratatui" }
 crossterm = { git = "https://github.com/openai-oss-forks/crossterm", rev = "ed1cdab335221515706178d68495bba2aed1924f" }
