@@ -7,6 +7,7 @@ import sys
 import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from unittest import mock
 
 import run_bazel_with_buildbuddy
 
@@ -315,12 +316,24 @@ class RunBazelWithBuildBuddyTest(unittest.TestCase):
         }
         cpu = "--host_jvm_args=-XX:ActiveProcessorCount=4"
         heap = "--host_jvm_args=-Xmx1536m"
+        carriers = "--host_jvm_args=-Djdk.virtualThreadScheduler.maxPoolSize=16"
         defaults = run_bazel_with_buildbuddy.startup_args(["query"], env)
         self.assertIn(cpu, defaults)
         self.assertIn(heap, defaults)
+        self.assertIn(carriers, defaults)
+        with (
+            mock.patch.object(
+                os, "sched_getaffinity", return_value={1, 4, 8, 9, 12}, create=True
+            ),
+            mock.patch.object(os, "getpid", return_value=4),
+            mock.patch.object(os, "sched_setaffinity", create=True) as restrict,
+        ):
+            run_bazel_with_buildbuddy.limit_native_cpus(env)
+            restrict.assert_called_once_with(0, [12, 1, 4, 8])
         explicit = run_bazel_with_buildbuddy.startup_args(
             [
                 "--host_jvm_args=-XX:ActiveProcessorCount=2",
+                "--host_jvm_args=-Djdk.virtualThreadScheduler.maxPoolSize=8",
                 "--host_jvm_args=-Xmx1g",
                 "test",
             ],
@@ -328,6 +341,7 @@ class RunBazelWithBuildBuddyTest(unittest.TestCase):
         )
         self.assertNotIn(cpu, explicit)
         self.assertNotIn(heap, explicit)
+        self.assertNotIn(carriers, explicit)
         for other in (
             {"RUNNER_ENVIRONMENT": "github-hosted"},
             {"RUNNER_OS": "macOS"},
@@ -336,6 +350,7 @@ class RunBazelWithBuildBuddyTest(unittest.TestCase):
             limits = run_bazel_with_buildbuddy.startup_args(["test"], env | other)
             self.assertNotIn(cpu, limits)
             self.assertNotIn(heap, limits)
+            self.assertNotIn(carriers, limits)
 
     def test_bazel_command_normalizes_github_actions_startup_options(self) -> None:
         env = {

@@ -30,6 +30,22 @@ REMOTE_REPO_CONTENTS_CACHE_STARTUP_OPTIONS = {
 }
 
 
+def native_linux_ci(env: Mapping[str, str]) -> bool:
+    return (
+        env.get("GITHUB_ACTIONS") == "true"
+        and env.get("RUNNER_ENVIRONMENT") == "self-hosted"
+        and env.get("RUNNER_OS") == "Linux"
+    )
+
+
+def limit_native_cpus(env: Mapping[str, str]) -> None:
+    if native_linux_ci(env):
+        available = sorted(os.sched_getaffinity(0))
+        count = min(4, len(available))
+        start = os.getpid() % len(available)
+        os.sched_setaffinity(0, (available + available)[start : start + count])
+
+
 def startup_args(args: Sequence[str], env: Mapping[str, str]) -> list[str]:
     """Return shared startup options that are missing from a Bazel invocation.
 
@@ -45,12 +61,12 @@ def startup_args(args: Sequence[str], env: Mapping[str, str]) -> list[str]:
     configured_startup_args = args[:command_idx]
     injected_args = []
 
-    if (
-        env.get("GITHUB_ACTIONS") == "true"
-        and env.get("RUNNER_ENVIRONMENT") == "self-hosted"
-        and env.get("RUNNER_OS") == "Linux"
-    ):
-        for prefix, value in (("-XX:ActiveProcessorCount=", "4"), ("-Xmx", "1536m")):
+    if native_linux_ci(env):
+        for prefix, value in (
+            ("-XX:ActiveProcessorCount=", "4"),
+            ("-Djdk.virtualThreadScheduler.maxPoolSize=", "16"),
+            ("-Xmx", "1536m"),
+        ):
             option = f"--host_jvm_args={prefix}"
             if not any(arg.startswith(option) for arg in configured_startup_args):
                 injected_args.append(option + value)
@@ -255,6 +271,7 @@ def bazel_command(*args: str, env: Mapping[str, str] | None = None) -> list[str]
 
 
 def main() -> None:
+    limit_native_cpus(os.environ)
     config = remote_config(sys.argv[1:], os.environ)
     if config is None:
         print(
