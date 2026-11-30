@@ -1,132 +1,111 @@
-#!/usr/bin/env python3
-"""Assign eight workers to Codex PRs and shared client/background work."""
+"""Route read-only Linux CI to the homogeneous idle-ci pool. Never relabel runners."""
 
 import argparse
 import json
-from pathlib import Path
 import subprocess
+from pathlib import Path
 
-
-SHARED_LABEL = "idle-shared-linux-x64"
-SHARED_ALIASES = {"idle-pr-linux-x64", "idle-background-linux-x64"}
-ROLE_LABELS = {"codex-pr-linux-x64", SHARED_LABEL, *SHARED_ALIASES}
+POOL = "idle-ci"
+HOSTED = "ubuntu-24.04"
 REPOSITORIES = (
+    "app-core",
     "codex-evo",
     "editchain",
     "host-tools",
-    "app-core",
-    "web-ui",
-    "vscode-extension",
-    "offstage",
     "memos",
+    "offstage",
+    "vscode-extension",
+    "web-ui",
 )
 
 
-def routing_plan(runners):
-    by_name = {runner["name"]: runner for runner in runners}
-    names = [f"idle-linux-local-{index:02}" for index in range(1, 9)]
-    missing = set(names) - by_name.keys()
-    if missing:
-        raise ValueError(
-            f"expected eight registered workers; missing {sorted(missing)}"
-        )
-    plan = []
-    for index, name in enumerate(names, 1):
-        runner = by_name[name]
-        role = "codex-pr-linux-x64" if index <= 4 else SHARED_LABEL
-        labels = {
-            label["name"] for label in runner["labels"] if label["type"] == "custom"
-        }
-        labels = (labels - ROLE_LABELS) | {role}
-        # Queued jobs and older workflow defaults can still select either
-        # previous label; both now reach all four shared workers.
-        if role == SHARED_LABEL:
-            labels.update(SHARED_ALIASES)
-        plan.append(
-            {"id": runner["id"], "name": name, "role": role, "labels": sorted(labels)}
-        )
-    return plan
-
-
 def repository_routes(repository):
-    pr_route = (
-        ("CODEX_LINUX_RUNNER", "codex-pr-linux-x64")
-        if repository == "codex-evo"
-        else ("IDLE_LINUX_RUNNER", SHARED_LABEL)
-    )
-    return (pr_route, ("IDLE_BACKGROUND_RUNNER", SHARED_LABEL))
+    if repository not in REPOSITORIES:
+        raise ValueError(f"Not a reviewed CI repository: {repository}")
+    routes = {
+        "IDLE_LINUX_RUNNER": POOL,
+        "IDLE_HOSTED_LINUX_RUNNER": HOSTED,
+        "IDLE_BACKGROUND_RUNNER": POOL if repository == "offstage" else HOSTED,
+    }
+    if repository == "codex-evo":
+        routes["CODEX_LINUX_RUNNER"] = HOSTED
+    return routes
 
 
-def api(path, *, method="GET", body=None):
-    command = ["gh", "api", "--method", method, path]
-    if body is not None:
-        command.extend(["--input", "-"])
-    result = subprocess.run(
-        command,
-        input=None if body is None else json.dumps(body),
-        capture_output=True,
-        text=True,
-        check=True,
-    )
-    return json.loads(result.stdout) if result.stdout else None
+def read_routes(slug, names):
+    selected = dict.fromkeys(names)
+    page = 1
+    while True:
+        rows = json.loads(
+            subprocess.check_output(
+                [
+                    "gh",
+                    "api",
+                    f"repos/{slug}/actions/variables?per_page=100&page={page}",
+                ],
+                text=True,
+            )
+        )["variables"]
+        selected.update(
+            {row["name"]: row["value"] for row in rows if row["name"] in selected}
+        )
+        if len(rows) < 100:
+            return selected
+        page += 1
+
+
+def configure(organization, repositories, record_directory=None):
+    desired = {repo: repository_routes(repo) for repo in repositories}
+    before = {
+        repo: read_routes(f"{organization}/{repo}", routes)
+        for repo, routes in desired.items()
+    }
+    changes = [
+        (repo, name, value)
+        for repo, routes in desired.items()
+        for name, value in routes.items()
+        if before[repo][name] != value
+    ]
+    print(json.dumps({"desired": desired, "changes": changes}, indent=2))
+    if record_directory is None or not changes:
+        return
+    record_directory.mkdir(parents=True, exist_ok=True)
+    with (record_directory / "variables-before.json").open("x") as snapshot:
+        json.dump(before, snapshot, indent=2)
+        snapshot.write("\n")
+    for repo, name, value in changes:
+        subprocess.run(
+            [
+                "gh",
+                "variable",
+                "set",
+                name,
+                "--repo",
+                f"{organization}/{repo}",
+                "--body",
+                value,
+            ],
+            check=True,
+        )
+    for repo, routes in desired.items():
+        if read_routes(f"{organization}/{repo}", routes) != routes:
+            raise RuntimeError(f"Route readback did not match for {repo}")
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--organization", default="idleai")
+    parser.add_argument("--repo", action="append", choices=REPOSITORIES)
     parser.add_argument("--apply", action="store_true")
-    parser.add_argument("--record-directory", type=Path, required=True)
+    parser.add_argument("--record-directory", type=Path)
     args = parser.parse_args()
-    runners = api(f"orgs/{args.organization}/actions/runners?per_page=100")["runners"]
-    plan = routing_plan(runners)
-    print(json.dumps(plan, indent=2))
-    if not args.apply:
-        return
-    args.record_directory.mkdir(parents=True, exist_ok=True)
-    before = args.record_directory / "runners-before.json"
-    if not before.exists():
-        before.write_text(json.dumps(runners, indent=2) + "\n")
-    variables_before = args.record_directory / "variables-before.json"
-    if not variables_before.exists():
-        variables = {}
-        for repository in REPOSITORIES:
-            selected = {
-                "CODEX_LINUX_RUNNER",
-                "IDLE_LINUX_RUNNER",
-                "IDLE_BACKGROUND_RUNNER",
-            }
-            rows = api(f"repos/{args.organization}/{repository}/actions/variables")[
-                "variables"
-            ]
-            variables[repository] = {
-                row["name"]: row["value"] for row in rows if row["name"] in selected
-            }
-        variables_before.write_text(json.dumps(variables, indent=2) + "\n")
-    for runner in plan:
-        api(
-            f"orgs/{args.organization}/actions/runners/{runner['id']}/labels",
-            method="PUT",
-            body={"labels": runner["labels"]},
-        )
-    for repository in REPOSITORIES:
-        for variable, value in repository_routes(repository):
-            subprocess.run(
-                [
-                    "gh",
-                    "variable",
-                    "set",
-                    variable,
-                    "--repo",
-                    f"{args.organization}/{repository}",
-                    "--body",
-                    value,
-                ],
-                check=True,
-            )
-    (args.record_directory / "routing.json").write_text(
-        json.dumps(plan, indent=2) + "\n"
+    if args.apply and args.record_directory is None:
+        parser.error("--apply requires a fresh --record-directory for rollback")
+    configure(
+        args.organization,
+        args.repo or REPOSITORIES,
+        args.record_directory if args.apply else None,
     )
-    print("Configured four Codex PR workers and four shared client/background workers.")
 
 
 if __name__ == "__main__":

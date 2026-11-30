@@ -19,7 +19,7 @@ jobs:
   build-python-runtime:
     if: github.repository == 'openai/codex'
     name: build-python-runtime
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.IDLE_HOSTED_LINUX_RUNNER }}
     permissions:
       contents: read
     outputs:

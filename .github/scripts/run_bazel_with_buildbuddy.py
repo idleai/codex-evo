@@ -30,6 +30,22 @@ REMOTE_REPO_CONTENTS_CACHE_STARTUP_OPTIONS = {
 }
 
 
+def native_linux_ci(env: Mapping[str, str]) -> bool:
+    return (
+        env.get("GITHUB_ACTIONS") == "true"
+        and env.get("RUNNER_ENVIRONMENT") == "self-hosted"
+        and env.get("RUNNER_OS") == "Linux"
+    )
+
+
+def limit_native_cpus(env: Mapping[str, str]) -> None:
+    if native_linux_ci(env):
+        available = sorted(os.sched_getaffinity(0))
+        count = min(4, len(available))
+        start = os.getpid() % len(available)
+        os.sched_setaffinity(0, (available + available)[start : start + count])
+
+
 def startup_args(args: Sequence[str], env: Mapping[str, str]) -> list[str]:
     """Return shared startup options that are missing from a Bazel invocation.
 
@@ -44,6 +60,16 @@ def startup_args(args: Sequence[str], env: Mapping[str, str]) -> list[str]:
     )
     configured_startup_args = args[:command_idx]
     injected_args = []
+
+    if native_linux_ci(env):
+        for prefix, value in (
+            ("-XX:ActiveProcessorCount=", "4"),
+            ("-Djdk.virtualThreadScheduler.maxPoolSize=", "16"),
+            ("-Xmx", "1536m"),
+        ):
+            option = f"--host_jvm_args={prefix}"
+            if not any(arg.startswith(option) for arg in configured_startup_args):
+                injected_args.append(option + value)
 
     output_user_root = env.get("BAZEL_OUTPUT_USER_ROOT")
     if output_user_root and not any(
@@ -151,6 +177,18 @@ def bazel_args_with_remote_config(
         configured_args = bazel_args_without_remote_execution(args)
         if env.get("GITHUB_ACTIONS") == "true":
             local_args = ["--config=ci-local"]
+            if native_linux_ci(env) and args[command_idx] in {
+                "build",
+                "test",
+                "run",
+                "coverage",
+            }:
+                local_args.extend(
+                    [
+                        "--loading_phase_threads=2",
+                        "--experimental_skymeld_analysis_overlap_percentage=0",
+                    ]
+                )
             if env.get("RUNNER_ENVIRONMENT") == "self-hosted" and runs_build_actions:
                 for env_name, option in (
                     ("CODEX_BAZEL_JOBS", "--jobs"),
@@ -245,6 +283,7 @@ def bazel_command(*args: str, env: Mapping[str, str] | None = None) -> list[str]
 
 
 def main() -> None:
+    limit_native_cpus(os.environ)
     config = remote_config(sys.argv[1:], os.environ)
     if config is None:
         print(

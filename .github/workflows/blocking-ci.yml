@@ -19,7 +19,7 @@ concurrency:
 jobs:
   preflight:
     name: Preflight
-    runs-on: ubuntu-24.04
+    runs-on: ${{ vars.IDLE_HOSTED_LINUX_RUNNER }}
     outputs:
       rust: ${{ steps.scope.outputs.rust }}
       sdk: ${{ steps.scope.outputs.sdk }}
@@ -93,6 +93,7 @@ jobs:
             python3 -m unittest discover -s scripts/codex_package -p "test_${suite}.py"
           done
           python3 .github/scripts/verify_idle_ci.py
+          python3 -m unittest discover -s .github/scripts -p 'test_verify_idle_ci.py'
       - name: Formatting
         run: |
           python3 scripts/asciicheck.py README.md
@@ -134,7 +135,7 @@ jobs:
     name: CI required
     if: always()
     needs: [preflight, linux, sdk]
-    runs-on: ubuntu-24.04
+    runs-on: ${{ vars.IDLE_HOSTED_LINUX_RUNNER }}
     permissions:
       contents: read
       actions: read

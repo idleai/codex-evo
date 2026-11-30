@@ -129,12 +129,8 @@ def check(root, environment, sccache):
 
 
 def main():
-    if not os.environ.get("SCCACHE_WEBDAV_ENDPOINT") or not os.environ.get(
-        "CARGO_BUILD_BUILD_DIR"
-    ):
-        raise SystemExit(
-            "the runner must configure the shared Cargo cache and build directory"
-        )
+    if not os.environ.get("SCCACHE_WEBDAV_ENDPOINT"):
+        raise SystemExit("the runner must configure the shared compiler cache endpoint")
     sccache = shutil.which("sccache")
     if sccache is None:
         raise SystemExit("sccache is not installed")

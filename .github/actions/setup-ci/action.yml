@@ -25,13 +25,22 @@ runs:
       run: echo "CI_BUILD_ROOT=$HOME/.cache/codex-ci" >> "$GITHUB_ENV"
 
     - name: Enable unprivileged user namespaces (Linux)
-      if: runner.os == 'Linux'
+      if: runner.os == 'Linux' && runner.environment == 'github-hosted'
       shell: bash
       run: |
         sudo sysctl -w kernel.unprivileged_userns_clone=1
         if sudo sysctl -a 2>/dev/null | grep -q '^kernel.apparmor_restrict_unprivileged_userns'; then
           sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
         fi
+
+    - name: Check provisioned Linux runner tools
+      if: runner.os == 'Linux' && runner.environment == 'self-hosted'
+      shell: bash
+      run: |
+        unshare --user --map-root-user true
+        /usr/local/bin/dotslash --version
+        echo "CODEX_BAZEL_JOBS=${CODEX_BAZEL_JOBS:-2}" >> "$GITHUB_ENV"
+        echo "CODEX_BAZEL_TEST_JOBS=${CODEX_BAZEL_TEST_JOBS:-2}" >> "$GITHUB_ENV"
 
     - name: Allow high descriptor tests (macOS)
       if: runner.os == 'macOS' && runner.environment == 'github-hosted'
@@ -134,6 +143,7 @@ runs:
       run: mkdir -p "$RUNNER_TEMP/dotslash-curl" && echo retry-all-errors > "$RUNNER_TEMP/dotslash-curl/.curlrc"
 
     - name: Install DotSlash
+      if: runner.os != 'Linux' || runner.environment != 'self-hosted'
       uses: meta/install-dotslash@1e4e7b3e07eaca387acb98f1d4720e0bee8dbb6a # v2
       env:
         CURL_HOME: ${{ runner.temp }}/dotslash-curl
@@ -146,7 +156,7 @@ runs:
     # Some integration tests spawn DotSlash from a stable system path rather
     # than inheriting the action-local PATH entry.
     - name: Make DotSlash available in PATH (Unix)
-      if: runner.os != 'Windows'
+      if: runner.os != 'Windows' && (runner.os != 'Linux' || runner.environment != 'self-hosted')
       shell: bash
       run: |
         if [[ -w /usr/local/bin ]]; then

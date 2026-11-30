@@ -7,6 +7,7 @@ import sys
 import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from unittest import mock
 
 import run_bazel_with_buildbuddy
 
@@ -84,6 +85,36 @@ class RunBazelWithBuildBuddyTest(unittest.TestCase):
                 "//codex-rs/cli:codex",
             ],
         )
+
+    def test_native_linux_finishes_analysis_before_starting_compilers(self) -> None:
+        native = {
+            "GITHUB_ACTIONS": "true",
+            "RUNNER_ENVIRONMENT": "self-hosted",
+            "RUNNER_OS": "Linux",
+        }
+        limits = {
+            "--loading_phase_threads=2",
+            "--experimental_skymeld_analysis_overlap_percentage=0",
+        }
+        for command in ("build", "test", "run", "coverage", "query", "info"):
+            with self.subTest(command=command):
+                args = [command, "--", "//codex-rs/cli:codex"]
+                configured = run_bazel_with_buildbuddy.bazel_args_with_remote_config(
+                    args, native
+                )
+                expected = set() if command in {"query", "info"} else limits
+                self.assertEqual(limits.intersection(configured), expected)
+        for change in (
+            {"RUNNER_ENVIRONMENT": "github-hosted"},
+            {"RUNNER_OS": "macOS"},
+            {"GITHUB_ACTIONS": "false"},
+            {"BUILDBUDDY_API_KEY": "test-key"},
+        ):
+            with self.subTest(change=change):
+                configured = run_bazel_with_buildbuddy.bazel_args_with_remote_config(
+                    ["build", "--", "//codex-rs/cli:codex"], native | change
+                )
+                self.assertFalse(limits.intersection(configured))
 
     def test_persistent_runner_uses_cache_and_keeps_explicit_job_limit(self) -> None:
         env = {
@@ -306,6 +337,50 @@ class RunBazelWithBuildBuddyTest(unittest.TestCase):
             ),
             ["fake-bazel", "info", "execution_root"],
         )
+
+    def test_native_linux_bounds_bazel_server_without_overriding_limits(self) -> None:
+        env = {
+            "GITHUB_ACTIONS": "true",
+            "RUNNER_ENVIRONMENT": "self-hosted",
+            "RUNNER_OS": "Linux",
+        }
+        cpu = "--host_jvm_args=-XX:ActiveProcessorCount=4"
+        heap = "--host_jvm_args=-Xmx1536m"
+        carriers = "--host_jvm_args=-Djdk.virtualThreadScheduler.maxPoolSize=16"
+        defaults = run_bazel_with_buildbuddy.startup_args(["query"], env)
+        self.assertIn(cpu, defaults)
+        self.assertIn(heap, defaults)
+        self.assertIn(carriers, defaults)
+        with (
+            mock.patch.object(
+                os, "sched_getaffinity", return_value={1, 4, 8, 9, 12}, create=True
+            ),
+            mock.patch.object(os, "getpid", return_value=4),
+            mock.patch.object(os, "sched_setaffinity", create=True) as restrict,
+        ):
+            run_bazel_with_buildbuddy.limit_native_cpus(env)
+            restrict.assert_called_once_with(0, [12, 1, 4, 8])
+        explicit = run_bazel_with_buildbuddy.startup_args(
+            [
+                "--host_jvm_args=-XX:ActiveProcessorCount=2",
+                "--host_jvm_args=-Djdk.virtualThreadScheduler.maxPoolSize=8",
+                "--host_jvm_args=-Xmx1g",
+                "test",
+            ],
+            env,
+        )
+        self.assertNotIn(cpu, explicit)
+        self.assertNotIn(heap, explicit)
+        self.assertNotIn(carriers, explicit)
+        for other in (
+            {"RUNNER_ENVIRONMENT": "github-hosted"},
+            {"RUNNER_OS": "macOS"},
+            {"GITHUB_ACTIONS": "false"},
+        ):
+            limits = run_bazel_with_buildbuddy.startup_args(["test"], env | other)
+            self.assertNotIn(cpu, limits)
+            self.assertNotIn(heap, limits)
+            self.assertNotIn(carriers, limits)
 
     def test_bazel_command_normalizes_github_actions_startup_options(self) -> None:
         env = {

@@ -27,7 +27,7 @@ permissions:
 
 jobs:
   report:
-    runs-on: ubuntu-24.04
+    runs-on: ${{ vars.IDLE_HOSTED_LINUX_RUNNER }}
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
         with:

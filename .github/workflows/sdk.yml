@@ -8,9 +8,12 @@ on:
         type: boolean
         default: true
 
+permissions:
+  contents: read
+
 jobs:
   python-sdk-installation:
-    runs-on: ubuntu-24.04
+    runs-on: ${{ vars.IDLE_HOSTED_LINUX_RUNNER }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
@@ -38,10 +41,12 @@ jobs:
             '
 
   sdks:
-    runs-on: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && vars.CODEX_LINUX_RUNNER || github.event_name != 'pull_request' && vars.IDLE_BACKGROUND_RUNNER || 'ubuntu-24.04' }}
-    environment:
-      name: bazel
-      deployment: false
+    env:
+      TOKIO_WORKER_THREADS: "2"
+    runs-on: >-
+      ${{ (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository ||
+           github.ref_type == 'branch' && contains(fromJSON('["push","workflow_dispatch","schedule"]'), github.event_name))
+          && vars.IDLE_LINUX_RUNNER || vars.IDLE_HOSTED_LINUX_RUNNER }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
@@ -49,11 +54,16 @@ jobs:
           persist-credentials: false
 
       - name: Install Linux bwrap build dependencies
+        if: runner.environment == 'github-hosted'
         shell: bash
         run: |
           set -euo pipefail
           sudo apt-get update -y
           sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends pkg-config libcap-dev
+
+      - name: Verify provisioned bwrap build dependencies
+        if: runner.environment == 'self-hosted'
+        run: pkg-config --modversion libcap
 
       - name: Setup pnpm
         uses: pnpm/action-setup@a8198c4bff370c8506180b035930dea56dbd5288 # v5
@@ -82,8 +92,6 @@ jobs:
 
       - name: Build codex and the code-mode host with Bazel
         id: build_bazel
-        env:
-          BUILDBUDDY_API_KEY: ${{ secrets.BUILDBUDDY_API_KEY }}
         shell: bash
         run: |
           set -euo pipefail
@@ -148,7 +156,7 @@ jobs:
           if [[ "$FULL" != true ]]; then
             args=(--runTestsByPath tests/exec.test.ts tests/abort.test.ts tests/runStreamed.test.ts)
           fi
-          pnpm -r --filter ./sdk/typescript run test "${args[@]}"
+          pnpm -r --filter ./sdk/typescript run test --maxWorkers=2 "${args[@]}"
 
       - name: Install uv
         uses: astral-sh/setup-uv@07a047e608db84b3d8c06cd9a7c7dcc9c355c18e # v10.3.2
