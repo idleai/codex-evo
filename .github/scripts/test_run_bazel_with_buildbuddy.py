@@ -86,6 +86,36 @@ class RunBazelWithBuildBuddyTest(unittest.TestCase):
             ],
         )
 
+    def test_native_linux_finishes_analysis_before_starting_compilers(self) -> None:
+        native = {
+            "GITHUB_ACTIONS": "true",
+            "RUNNER_ENVIRONMENT": "self-hosted",
+            "RUNNER_OS": "Linux",
+        }
+        limits = {
+            "--loading_phase_threads=2",
+            "--experimental_skymeld_analysis_overlap_percentage=0",
+        }
+        for command in ("build", "test", "run", "coverage", "query", "info"):
+            with self.subTest(command=command):
+                args = [command, "--", "//codex-rs/cli:codex"]
+                configured = run_bazel_with_buildbuddy.bazel_args_with_remote_config(
+                    args, native
+                )
+                expected = set() if command in {"query", "info"} else limits
+                self.assertEqual(limits.intersection(configured), expected)
+        for change in (
+            {"RUNNER_ENVIRONMENT": "github-hosted"},
+            {"RUNNER_OS": "macOS"},
+            {"GITHUB_ACTIONS": "false"},
+            {"BUILDBUDDY_API_KEY": "test-key"},
+        ):
+            with self.subTest(change=change):
+                configured = run_bazel_with_buildbuddy.bazel_args_with_remote_config(
+                    ["build", "--", "//codex-rs/cli:codex"], native | change
+                )
+                self.assertFalse(limits.intersection(configured))
+
     def test_persistent_runner_uses_cache_and_keeps_explicit_job_limit(self) -> None:
         env = {
             "GITHUB_ACTIONS": "true",

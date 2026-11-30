@@ -17,6 +17,10 @@ slow attempts. Workflows do not set explicit job timeouts.
 Each Rust test binary uses four threads within the runner's two Bazel test
 slots, bounding concurrent subprocess-heavy integration cases.
 
+On self-hosted Linux, local Bazel builds finish loading and analyzing their
+targets with two analysis threads before launching compilers. Overlapping
+those phases can exhaust the slot's 512-task limit even with only two build jobs.
+
 Pushes to `idle-base` and `main`, a daily scheduled run, and manual full runs
 validate the broader Linux Rust suite. New revisions replace older runs for the
 same branch or PR. Read-only Linux Bazel and SDK branch validation uses the

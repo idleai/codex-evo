@@ -177,6 +177,18 @@ def bazel_args_with_remote_config(
         configured_args = bazel_args_without_remote_execution(args)
         if env.get("GITHUB_ACTIONS") == "true":
             local_args = ["--config=ci-local"]
+            if native_linux_ci(env) and args[command_idx] in {
+                "build",
+                "test",
+                "run",
+                "coverage",
+            }:
+                local_args.extend(
+                    [
+                        "--loading_phase_threads=2",
+                        "--experimental_skymeld_analysis_overlap_percentage=0",
+                    ]
+                )
             if env.get("RUNNER_ENVIRONMENT") == "self-hosted" and runs_build_actions:
                 for env_name, option in (
                     ("CODEX_BAZEL_JOBS", "--jobs"),
