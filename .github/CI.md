@@ -14,12 +14,25 @@ Five-minute builds and ten-minute total PR feedback are performance targets,
 not merge requirements. The terminal job reports elapsed time without failing
 slow attempts. Workflows do not set explicit job timeouts.
 
-Each Rust test binary uses four threads within the runner's two Bazel test
-slots, bounding concurrent subprocess-heavy integration cases.
+The eight native services on `idle-ci` share the VM's CPUs at equal weight. No
+service has a CPU quota or a dedicated core set: one busy slot can use the whole
+pool's 96 CPU equivalents, and Linux redistributes time as other slots get busy.
+On a freshly provisioned guest, apply this policy without restarting the runners:
 
-On self-hosted Linux, local Bazel builds finish loading and analyzing their
-targets with two analysis threads before launching compilers. Overlapping
-those phases can exhaust the slot's 512-task limit even with only two build jobs.
+```bash
+for slot in {01..08}; do
+  sudo systemctl set-property "idle-ci-runner@$slot.service" CPUWeight=100 CPUQuota= AllowedCPUs=
+done
+```
+
+Each slot retains its 6 GiB memory limit and 512-task limit (threads count as
+tasks). Local Bazel builds finish analysis with two loading threads
+before launching up to two compile actions. The Linux test step runs one Bazel
+action at a time: a Rust test compile and another binary's link can otherwise
+exceed 6 GiB together. Each Rust test binary still uses four test threads.
+Both the scoped and full TypeScript SDK suites use two Jest workers. SDK tests
+give each CLI subprocess two Tokio workers instead of sizing its thread pool
+for the entire VM. These are tool settings, not CPU reservations.
 
 Pushes to `idle-base` and `main`, a daily scheduled run, and manual full runs
 validate the broader Linux Rust suite. New revisions replace older runs for the

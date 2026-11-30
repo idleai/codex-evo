@@ -70,6 +70,9 @@ jobs:
           if [[ "$FULL" != true ]]; then
             budget_args=(--flaky_test_attempts=1 --test_timeout=120)
           fi
+          if [[ "$RUNNER_ENVIRONMENT" == self-hosted ]]; then
+            budget_args+=(--jobs=1 --local_test_jobs=1)
+          fi
           ./.github/scripts/run-bazel-ci.sh --print-failed-action-summary --print-failed-test-logs -- test \
             "${budget_args[@]}" \
             --platforms=//:local_linux --skip_incompatible_explicit_targets \
