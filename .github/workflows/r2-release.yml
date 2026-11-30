@@ -20,7 +20,7 @@ permissions: {}
 
 jobs:
   publish:
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.IDLE_HOSTED_LINUX_RUNNER }}
     environment: codex-r2-publisher
     permissions:
       contents: read

@@ -24,10 +24,10 @@ permissions:
 jobs:
   test:
     name: Linux build and tests
-    runs-on: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && vars.CODEX_LINUX_RUNNER || github.event_name == 'workflow_dispatch' && inputs.full == false && vars.CODEX_LINUX_RUNNER || github.event_name != 'pull_request' && vars.IDLE_BACKGROUND_RUNNER || 'ubuntu-24.04' }}
-    environment:
-      name: bazel
-      deployment: false
+    runs-on: >-
+      ${{ (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository ||
+           github.ref_type == 'branch' && contains(fromJSON('["push","workflow_dispatch","schedule"]'), github.event_name))
+          && vars.IDLE_LINUX_RUNNER || vars.IDLE_HOSTED_LINUX_RUNNER }}
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
@@ -45,8 +45,6 @@ jobs:
           releases="$(python3 .github/scripts/resolve_exec_server_releases.py)"
           echo "CODEX_COMPAT_RELEASES=$releases" >> "$GITHUB_ENV"
       - name: Build the shipped CLI and app server
-        env:
-          BUILDBUDDY_API_KEY: ${{ secrets.BUILDBUDDY_API_KEY }}
         run: |
           ./.github/scripts/run-bazel-ci.sh --print-failed-action-summary -- build \
             --platforms=//:local_linux -- \
@@ -57,7 +55,6 @@ jobs:
         env:
           TEST_QUERY: ${{ inputs.query }}
           FULL: ${{ inputs.full }}
-          BUILDBUDDY_API_KEY: ${{ secrets.BUILDBUDDY_API_KEY }}
         run: |
           set -euo pipefail
           if [[ -z "$TEST_QUERY" ]]; then

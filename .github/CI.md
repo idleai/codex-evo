@@ -19,18 +19,22 @@ slots, bounding concurrent subprocess-heavy integration cases.
 
 Pushes to `idle-base` and `main`, a daily scheduled run, and manual full runs
 validate the broader Linux Rust suite. New revisions replace older runs for the
-same branch or PR. Integration runs use the background runner allocation. Focused manual diagnostics
-use Codex PR workers; full manual runs use background workers.
+same branch or PR. Read-only Linux Bazel and SDK branch validation uses the
+same pool as internal PRs. Hosted preflight and the Docker SDK check stay hosted.
 
 All Codex build workflows use Linux. Dedicated V8/Code Mode tests, V8 source
 builds, and macOS/Windows jobs are excluded, including release and manual paths.
 Required Linux binaries still use the existing pinned prebuilt V8 archive.
 Application code and platform implementations are outside this policy change.
 
-`CODEX_LINUX_RUNNER` selects the four Codex PR workers;
-`IDLE_BACKGROUND_RUNNER` selects the two integration/release workers. An unset
-variable uses hosted Linux. Busy local workers do not cause automatic hosted
-overflow. The workflow routes external fork PRs to hosted runners.
+`IDLE_LINUX_RUNNER=idle-ci` selects any of the eight Debian `Default` slots for
+same-repository PRs and branch pushes, schedules and manual CI. Busy slots queue;
+there is no automatic hosted overflow. `IDLE_HOSTED_LINUX_RUNNER` selects the
+GitHub-hosted image for forks, tags, preflight, Docker, and privileged jobs.
+Configure the hosted selector before merging a workflow that uses it; do not set
+it to a self-hosted label. The native Bazel/SDK checks do not request the Bazel
+secret environment or pass BuildBuddy keys. Older refs still use the legacy
+`CODEX_LINUX_RUNNER` and `IDLE_BACKGROUND_RUNNER` selectors.
 
 Release tags build Linux GNU packages with Bazel and publish them on GitHub
 after full CI and checksum verification. Fork releases use `codex-evo-v<version>`;

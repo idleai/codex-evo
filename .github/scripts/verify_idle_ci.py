@@ -19,12 +19,27 @@ RETIRED = {
 }
 
 
+def ubuntu_runner_fields(text):
+    fields = re.finditer(
+        r"(?m)^(?P<indent> *)runs-on:[^\n]*(?:\n(?P=indent) [^\n]*)*", text
+    )
+    return [
+        field.group().strip()
+        for field in fields
+        if re.search(r"\bubuntu-[\w.-]+", field.group(), re.I)
+    ]
+
+
 def main():
     failures = []
     for path in WORKFLOWS.glob("*.y*ml"):
         if path.name in RETIRED:
             failures.append(f"{path.name}: retired upstream workflow restored")
         text = path.read_text()
+        for field in ubuntu_runner_fields(text):
+            failures.append(
+                f"{path.name}: use the configured Linux runner, not {field}"
+            )
         for line in text.splitlines():
             if re.search(r"(?:runs-on|runner|os):.*(?:macos|windows)", line, re.I):
                 failures.append(f"{path.name}: non-Linux runner: {line.strip()}")
