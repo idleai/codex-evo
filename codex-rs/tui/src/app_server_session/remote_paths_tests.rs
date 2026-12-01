@@ -114,23 +114,23 @@ async fn windows_remote_paths_survive_start_turn_resume_fork_and_reconnect() -> 
             client,
             ThreadParamsMode::Remote,
         );
+        let expected_cwd =
+            LegacyAppPathString::from_string(cwd).to_path_uri(PathConvention::Windows)?;
+        let expected_roots = vec![
+            expected_cwd.clone(),
+            LegacyAppPathString::from_string(root).to_path_uri(PathConvention::Windows)?,
+        ];
         let started = server.start_thread(&config).await?;
-        assert_eq!(started.session.cwd, PathBuf::from(cwd));
-        assert_eq!(
-            started.session.runtime_workspace_roots,
-            vec![PathBuf::from(cwd), PathBuf::from(root)]
-        );
+        assert_eq!(started.session.cwd, expected_cwd);
+        assert_eq!(started.session.runtime_workspace_roots, expected_roots);
         let (mut chat, _, _, _) =
             crate::chatwidget::tests::helpers::make_chatwidget_manual_with_sender().await;
         chat.handle_thread_session(started.session);
         let remote_config = chat.config_ref().clone();
-        assert_eq!(remote_config.cwd, PathBuf::from(cwd));
-        assert_eq!(remote_config.effective_workspace_roots().len(), 2);
+        assert_eq!(chat.session_cwd(), &expected_cwd);
+        assert!(remote_config.cwd.is_absolute());
         #[cfg(unix)]
-        assert!(
-            remote_config.native_config().is_err(),
-            "foreign paths cannot become a local executor config"
-        );
+        assert_ne!(remote_config.cwd.as_path(), std::path::Path::new(cwd));
         let id = ThreadId::from_string(THREAD_ID)?;
         server
             .turn_start(
@@ -141,7 +141,7 @@ async fn windows_remote_paths_survive_start_turn_resume_fork_and_reconnect() -> 
                     text: "run marker".into(),
                     text_elements: Vec::new(),
                 }],
-                remote_config.cwd.clone(),
+                expected_cwd.to_path_buf(),
                 None,
                 None,
                 TurnPermissionsOverride::Preserve,
@@ -184,11 +184,12 @@ async fn windows_remote_paths_survive_start_turn_resume_fork_and_reconnect() -> 
                 ResumeModelSettings::RestoreFromThread,
             )
             .await?;
-        assert_eq!(resumed.session.cwd, PathBuf::from(cwd));
+        assert_eq!(resumed.session.cwd, expected_cwd);
         let forked = server
             .fork_thread_at(
                 &local_settings,
                 remote_config.clone(),
+                Some(&expected_roots),
                 id,
                 None,
                 None,
@@ -196,11 +197,8 @@ async fn windows_remote_paths_survive_start_turn_resume_fork_and_reconnect() -> 
                 None,
             )
             .await?;
-        assert_eq!(forked.session.cwd, PathBuf::from(cwd));
-        assert_eq!(
-            forked.session.runtime_workspace_roots,
-            remote_config.workspace_roots
-        );
+        assert_eq!(forked.session.cwd, expected_cwd);
+        assert_eq!(forked.session.runtime_workspace_roots, expected_roots);
         server.shutdown().await?;
         let client = crate::connect_remote_app_server(crate::RemoteAppServerEndpoint::WebSocket {
             websocket_url: url,
@@ -220,26 +218,26 @@ async fn windows_remote_paths_survive_start_turn_resume_fork_and_reconnect() -> 
                 ResumeModelSettings::PreserveExistingThread,
             )
             .await?;
-        assert_eq!(resumed.session.cwd, PathBuf::from(cwd));
+        assert_eq!(resumed.session.cwd, expected_cwd);
         reconnected.shutdown().await?;
         tokio::time::timeout(std::time::Duration::from_secs(5), fixture)
             .await??
             .map_err(|err| color_eyre::eyre::eyre!(err.to_string()))?;
         let requests = requests.lock().expect("requests lock");
-        for method in ["turn/start", "thread/fork"] {
-            let request = requests
-                .iter()
-                .find(|request| request["method"] == method)
-                .expect(method);
-            assert_eq!(
-                request["params"]["runtimeWorkspaceRoots"],
-                json!([cwd, root])
-            );
-        }
+        let fork = requests
+            .iter()
+            .find(|request| request["method"] == "thread/fork")
+            .expect("fork");
+        assert_eq!(fork["params"]["runtimeWorkspaceRoots"], json!([cwd, root]));
         let turn = requests
             .iter()
             .find(|request| request["method"] == "turn/start")
             .expect("turn");
+        assert_eq!(
+            turn["params"]["runtimeWorkspaceRoots"],
+            Value::Null,
+            "turns must not replace server roots with local client paths"
+        );
         assert_eq!(turn["params"]["cwd"], cwd);
         assert!(
             turn["params"]["sandboxPolicy"].is_null(),

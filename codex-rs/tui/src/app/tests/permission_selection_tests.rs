@@ -32,7 +32,7 @@ proxy_url = "http://127.0.0.1:43128"
         .await?;
     assert!(proxied.permissions.network.is_some());
     app.chat_widget
-        .set_permission_network(proxied.permissions.network.clone());
+        .set_permission_network(proxied.permissions.network);
     app.chat_widget.handle_server_notification(
         turn_started_notification(thread_id, "turn-1"),
         /*replay_kind*/ None,
@@ -273,8 +273,8 @@ async fn custom_permission_selection_scenario() -> Result<()> {
         .codex_home(client_home.path().into())
         .build()
         .await?;
-    app.config.codex_home = client_config.codex_home.clone();
-    app.config.custom_permission_profiles = client_config.custom_permission_profiles.clone();
+    app.config.codex_home = client_config.codex_home;
+    app.config.custom_permission_profiles = client_config.custom_permission_profiles;
     let selection = PermissionProfileSelection {
         profile_id: "shared".into(),
         approval_policy: Some(AskForApproval::Never),
@@ -294,14 +294,10 @@ async fn custom_permission_selection_scenario() -> Result<()> {
         before
     );
     let settings = next_thread_settings_updated(&mut server, thread_id).await;
-    let expected = PermissionProfile::from_legacy_sandbox_policy_for_cwd(
-        &settings
-            .thread_settings
-            .sandbox_policy
-            .try_to_core()
-            .expect("native sandbox"),
-        settings.thread_settings.cwd.as_path(),
-    );
+    let expected = settings
+        .thread_settings
+        .sandbox_policy
+        .permission_profile_for_cwd(&settings.thread_settings.cwd.clone().try_into()?)?;
     assert!(matches!(
         settings.thread_settings.sandbox_policy,
         codex_app_server_protocol::SandboxPolicy::WorkspaceWrite { .. }
@@ -424,6 +420,7 @@ async fn custom_permission_selection_scenario() -> Result<()> {
         server.fork_side_thread(
             &app.local_settings,
             app.config.clone(),
+            /*workspace_roots*/ None,
             thread_id,
             app.agents_overview
                 .requested_permission_profiles
@@ -516,7 +513,7 @@ async fn accepted_permissions_survive_directory_change_before_notification() -> 
         assert_ne!(app.chat_widget.thread_id(), Some(source));
         assert_eq!(
             (&app.config.cwd, app.config.permissions.permission_profile()),
-            (&destination.to_path_buf(), &PermissionProfile::read_only())
+            (&destination, &PermissionProfile::read_only())
         );
         assert_eq!(
             app.config.permissions.approval_policy.value(),

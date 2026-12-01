@@ -6,6 +6,13 @@ use codex_app_server_protocol::PluginAvailability;
 use codex_utils_absolute_path::test_support::PathExt;
 use pretty_assertions::assert_eq;
 
+#[track_caller]
+pub(crate) fn assert_pending_steers_unadmitted(input: &ThreadInputState) {
+    for steer in &input.pending_steers {
+        assert_eq!(steer.admitted_turn_id, None);
+    }
+}
+
 pub(super) async fn test_config() -> (tempfile::TempDir, Config) {
     // Start from the built-in defaults so tests do not inherit host/system config.
     let codex_home = tempfile::Builder::new()
@@ -23,7 +30,7 @@ pub(super) async fn test_config() -> (tempfile::TempDir, Config) {
     config.codex_home = codex_home.path().abs();
     config.sqlite = codex_state::SqliteConfig::new_for_testing(codex_home.path().abs());
     config.log_dir = codex_home.path().join("log");
-    config.cwd = PathBuf::from(test_path_display("/tmp/project"));
+    config.cwd = PathBuf::from(test_path_display("/tmp/project")).abs();
     config.config_layer_stack = ConfigLayerStack::default();
     config.startup_warnings.clear();
     (codex_home, config)
@@ -101,6 +108,9 @@ pub(crate) fn normalize_agent_center_snapshot(text: impl AsRef<str>) -> String {
                         normalized = normalized
                             .replace(&windows_path, unix_path)
                             .replace(&windows_path.replace('\\', "/"), unix_path);
+                    }
+                    if normalized.trim() == r"C:\" || normalized.trim() == "C:/" {
+                        normalized = normalized.replace(normalized.trim(), "/");
                     }
                     // Only ASCII path bytes change, so this is also the removed cell width.
                     let padding = pane.len().saturating_sub(normalized.len());
@@ -317,6 +327,10 @@ pub(crate) fn set_chatgpt_auth(chat: &mut ChatWidget) {
     chat.model_catalog = test_model_catalog(&chat.config);
 }
 
+pub(crate) fn set_test_model_catalog(chat: &mut ChatWidget, models: Vec<ModelPreset>) {
+    chat.model_catalog = Arc::new(ModelCatalog::new(models));
+}
+
 fn test_model_info(slug: &str, priority: i32, supports_fast_mode: bool) -> ModelInfo {
     let mut service_tiers = Vec::new();
     if supports_fast_mode {
@@ -504,7 +518,7 @@ fn token_usage_breakdown(usage: TokenUsage) -> codex_app_server_protocol::TokenU
         total_tokens: usage.total_tokens,
         input_tokens: usage.input_tokens,
         cached_input_tokens: usage.cached_input_tokens,
-        cache_write_input_tokens: 0,
+        cache_write_input_tokens: usage.cache_write_input_tokens,
         output_tokens: usage.output_tokens,
         reasoning_output_tokens: usage.reasoning_output_tokens,
     }
@@ -984,9 +998,7 @@ pub(super) fn begin_exec_with_source(
     let command = vec!["bash".to_string(), "-lc".to_string(), raw_cmd.to_string()];
     let command_actions = codex_shell_command::parse_command::parse_command(&command)
         .into_iter()
-        .map(|parsed| {
-            AppServerCommandAction::from_core_with_cwd(parsed, &chat.config.cwd.clone().abs())
-        })
+        .map(|parsed| AppServerCommandAction::from_core_with_cwd(parsed, &chat.config.cwd))
         .collect();
     let item = AppServerThreadItemPayload::CommandExecution {
         model_context: None,
@@ -1592,7 +1604,7 @@ pub(super) fn render_loaded_plugins_popup(
     chat: &mut ChatWidget,
     mut response: PluginListResponse,
 ) -> String {
-    let cwd = chat.config.cwd.clone();
+    let cwd = chat.config.cwd.to_path_buf();
     let remote_marketplaces = response
         .marketplaces
         .iter()

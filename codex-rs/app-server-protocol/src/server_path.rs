@@ -10,10 +10,37 @@ use serde::de::Error;
 use std::path::PathBuf;
 
 fn validate<E: Error>(path: PathBuf) -> Result<PathBuf, E> {
-    LegacyAppPathString::from_path(&path)
-        .to_inferred_path_uri()
+    validate_legacy::<E>(LegacyAppPathString::from_path(&path))?;
+    Ok(path)
+}
+
+fn validate_legacy<E: Error>(path: LegacyAppPathString) -> Result<LegacyAppPathString, E> {
+    path.to_inferred_path_uri()
         .ok_or_else(|| E::custom("app-server path is not an absolute Windows or POSIX path"))?;
     Ok(path)
+}
+
+pub(crate) fn deserialize_legacy<'de, D: Deserializer<'de>>(
+    deserializer: D,
+) -> Result<LegacyAppPathString, D::Error> {
+    validate_legacy(LegacyAppPathString::deserialize(deserializer)?)
+}
+
+pub(crate) fn deserialize_legacy_vec<'de, D: Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Vec<LegacyAppPathString>, D::Error> {
+    Vec::<LegacyAppPathString>::deserialize(deserializer)?
+        .into_iter()
+        .map(validate_legacy)
+        .collect()
+}
+
+pub(crate) fn deserialize_optional_legacy_vec<'de, D: Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<Vec<LegacyAppPathString>>, D::Error> {
+    Option::<Vec<LegacyAppPathString>>::deserialize(deserializer)?
+        .map(|paths| paths.into_iter().map(validate_legacy).collect())
+        .transpose()
 }
 
 pub(crate) fn deserialize<'de, D: Deserializer<'de>>(deserializer: D) -> Result<PathBuf, D::Error> {
@@ -52,8 +79,8 @@ mod tests {
     use crate::ThreadResumeResponse;
     use crate::ThreadStartParams;
     use crate::ThreadStartResponse;
+    use codex_utils_path_uri::LegacyAppPathString;
     use serde_json::json;
-    use std::path::PathBuf;
 
     fn thread_response(cwd: &str) -> serde_json::Value {
         json!({
@@ -104,7 +131,7 @@ mod tests {
                     forked.sandbox,
                 ),
             ] {
-                assert_eq!(cwd, PathBuf::from(path));
+                assert_eq!(cwd.as_str(), path);
                 assert_eq!(thread_cwd, cwd);
                 assert_eq!(roots, vec![cwd]);
                 assert_eq!(
@@ -151,7 +178,7 @@ mod tests {
     #[test]
     fn executor_conversion_keeps_native_absolute_path_validation() {
         let policy = SandboxPolicy::WorkspaceWrite {
-            writable_roots: vec![PathBuf::from("relative")],
+            writable_roots: vec![LegacyAppPathString::from_string("relative")],
             network_access: false,
             exclude_tmpdir_env_var: false,
             exclude_slash_tmp: false,

@@ -1294,7 +1294,7 @@ mod tests {
         let client = InProcessAppServerClient::start(InProcessClientStartArgs {
             required_human_approval: true,
             arg0_paths: Arg0DispatchPaths::default(),
-            config: Arc::new(config.native_config().expect("native configuration")),
+            config: Arc::new(config.clone()),
             cli_overrides: Vec::new(),
             loader_overrides,
             strict_config: false,

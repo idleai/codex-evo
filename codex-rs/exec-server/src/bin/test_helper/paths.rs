@@ -19,7 +19,7 @@ impl TestHelperPaths {
             // absolute alias rather than a bare name resolved through PATH.
             let alias = aliases
                 .path()
-                .join(codex_sandboxing::landlock::CODEX_LINUX_SANDBOX_ARG0);
+                .join(codex_sandboxing::linux::CODEX_LINUX_SANDBOX_ARG0);
             std::os::unix::fs::symlink(&executable, &alias)?;
             Some(alias)
         };

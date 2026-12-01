@@ -204,7 +204,7 @@ impl OnboardingScreen {
                 }) => (cwd, trust_target),
                 None => {
                     let trust_target =
-                        resolve_root_git_project_for_trust(LOCAL_FS.as_ref(), config.local_cwd())
+                        resolve_root_git_project_for_trust(LOCAL_FS.as_ref(), &config.cwd)
                             .await
                             .map(Into::into)
                             .unwrap_or_else(|| cwd.clone());
@@ -860,7 +860,8 @@ async fn run_onboarding_screen_inner(
                         AppServerEvent::Disconnected { message } => {
                             return Err(color_eyre::eyre::eyre!(message));
                         }
-                        AppServerEvent::ThreadStreamDisconnected(_)
+                        AppServerEvent::ThreadStreamReconnected(_)
+                | AppServerEvent::ThreadStreamDisconnected(_)
                         | AppServerEvent::Lagged { .. }
                         | AppServerEvent::ServerRequest(_) => {}
                     }

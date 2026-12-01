@@ -66,7 +66,7 @@ async fn command_start_before_message_completion_does_not_duplicate_preamble() -
         .with_sandbox_mode("danger-full-access")
         .write(codex_home.path())?;
     app.config.codex_home = codex_home.path().to_path_buf().abs();
-    app.config.cwd = codex_home.path().to_path_buf();
+    app.config.cwd = codex_home.path().abs();
     app.config.sqlite = codex_state::SqliteConfig::new_for_testing(codex_home.path().abs());
     app.config
         .permissions
@@ -227,11 +227,12 @@ async fn command_start_before_message_completion_does_not_duplicate_preamble() -
             app.active_thread_rx = Some(receiver);
             app.render_thread_snapshot(
                 &mut tui,
-                &app_server,
+                &mut app_server,
                 thread_id,
                 snapshot,
                 /*resume_restored_queue*/ false,
-            )?;
+            )
+            .await?;
             while let Ok(event) = app_events.try_recv() {
                 app.handle_event(&mut tui, &mut app_server, event).await?;
             }

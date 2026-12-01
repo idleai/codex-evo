@@ -393,7 +393,6 @@ use codex_core_plugins::remote::RemotePluginCatalogError;
 use codex_core_plugins::remote::RemotePluginDetail as RemoteCatalogPluginDetail;
 use codex_core_plugins::remote::RemotePluginServiceConfig;
 use codex_core_plugins::remote::RemotePluginShareContext as RemoteCatalogPluginShareContext;
-use codex_core_plugins::remote::RemotePluginShareSummary as RemoteCatalogPluginShareSummary;
 use codex_core_plugins::remote::RemotePluginSummary as RemoteCatalogPluginSummary;
 use codex_exec_server::EnvironmentManager;
 use codex_exec_server::EnvironmentObservedStatus;
@@ -521,7 +520,6 @@ use std::sync::Arc;
 use std::time::Duration;
 use std::time::Instant;
 use tokio::sync::Mutex;
-use tokio::sync::Semaphore;
 use tokio::sync::SemaphorePermit;
 use tokio::sync::broadcast;
 use tokio::sync::oneshot;
@@ -530,6 +528,8 @@ use tokio_util::sync::CancellationToken;
 use tokio_util::sync::DropGuard;
 use tokio_util::task::TaskTracker;
 use toml::Value as TomlValue;
+
+use self::thread_list_state::ThreadListState;
 use tracing::Instrument;
 use tracing::error;
 use tracing::info;
@@ -572,6 +572,7 @@ mod thread_attachments;
 mod thread_enrichment;
 mod thread_fork_goal;
 mod thread_input;
+pub(crate) mod thread_list_state;
 mod thread_memory;
 mod thread_processor;
 mod thread_queue_processor;
@@ -604,6 +605,7 @@ pub(crate) use search::SearchRequestProcessor;
 pub(crate) use thread_goal_processor::ThreadGoalRequestProcessor;
 pub(crate) use thread_processor::ThreadRequestProcessor;
 pub(crate) use thread_processor::ThreadResumeTarget;
+pub(crate) use thread_processor::ThreadSearchDelivery;
 pub(crate) use thread_queue_processor::ThreadQueueRequestProcessor;
 pub(crate) use turn_processor::TurnRequestProcessor;
 pub(crate) use windows_sandbox_processor::WindowsSandboxRequestProcessor;
@@ -622,8 +624,11 @@ use token_usage_replay::send_thread_token_usage_update_to_connection;
 
 pub(crate) fn apply_live_thread_settings(
     thread: &mut Thread,
+    loaded_thread: &CodexThread,
     config_snapshot: &ThreadConfigSnapshot,
 ) {
+    thread.daybreak_program_propagation_enrolled =
+        Some(loaded_thread.daybreak_program_propagation_enrolled());
     thread.model = Some(config_snapshot.model.clone());
     thread.reasoning_effort = config_snapshot.reasoning_effort.clone();
     thread.environments = Some(
@@ -727,22 +732,14 @@ fn native_request_path(path: PathBuf) -> Result<AbsolutePathBuf, JSONRPCErrorErr
     })
 }
 
-fn resolve_runtime_workspace_roots(
-    workspace_roots: Vec<PathBuf>,
-) -> Result<Vec<AbsolutePathBuf>, JSONRPCErrorError> {
+fn resolve_runtime_workspace_roots(workspace_roots: Vec<AbsolutePathBuf>) -> Vec<AbsolutePathBuf> {
     let mut resolved_roots = Vec::new();
     for root in workspace_roots {
-        let root = AbsolutePathBuf::from_absolute_path_checked(&root).map_err(|err| {
-            invalid_params(format!(
-                "invalid runtime workspace root `{}` on this host: {err}",
-                root.display()
-            ))
-        })?;
         if !resolved_roots.iter().any(|existing| existing == &root) {
             resolved_roots.push(root);
         }
     }
-    Ok(resolved_roots)
+    resolved_roots
 }
 
 #[cfg(test)]
@@ -753,8 +750,10 @@ mod native_path_tests {
     fn runtime_workspace_roots_validate_then_deduplicate() {
         let home = tempfile::tempdir().expect("test directory");
         let root = home.path().to_path_buf();
-        let roots = resolve_runtime_workspace_roots(vec![root.clone(), root.clone()])
-            .expect("native absolute roots");
+        let roots = thread_processor::native_runtime_workspace_roots(
+            vec![codex_utils_path_uri::LegacyAppPathString::from_path(&root); 2],
+        )
+        .expect("native absolute roots");
         assert_eq!(roots.len(), 1);
         assert_eq!(roots[0].as_path(), root.as_path());
     }
@@ -769,7 +768,10 @@ mod native_path_tests {
         for path in ["relative/project", "", foreign] {
             assert!(native_request_path(PathBuf::from(path)).is_err(), "{path}");
             assert!(
-                resolve_runtime_workspace_roots(vec![PathBuf::from(path)]).is_err(),
+                thread_processor::native_runtime_workspace_roots(vec![
+                    codex_utils_path_uri::LegacyAppPathString::from_string(path)
+                ])
+                .is_err(),
                 "{path}"
             );
         }

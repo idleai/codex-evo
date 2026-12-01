@@ -101,7 +101,7 @@ async fn marketplace_upgrade_loading_popup_snapshot() {
 async fn marketplace_upgrade_failure_includes_backend_messages_snapshot() {
     let (mut chat, mut rx, _op_rx) = make_chatwidget_manual(/*model_override*/ None).await;
     chat.set_feature_enabled(Feature::Plugins, /*enabled*/ true);
-    let cwd = chat.config.cwd.clone();
+    let cwd = chat.config.cwd.to_path_buf();
 
     chat.on_marketplace_upgrade_loaded(
         cwd,
@@ -135,7 +135,7 @@ async fn marketplace_upgrade_failure_includes_backend_messages_snapshot() {
 #[tokio::test]
 async fn hooks_popup_shows_list_diagnostics() {
     let (mut chat, _rx, _op_rx) = make_chatwidget_manual(/*model_override*/ None).await;
-    let cwd = chat.config.cwd.clone();
+    let cwd = chat.config.cwd.to_path_buf();
     let thread_id = ThreadId::new();
     chat.thread_id = Some(thread_id);
 
@@ -643,7 +643,7 @@ async fn plugin_detail_popup_snapshot_labels_personal_marketplace_as_local() {
         interface: None,
         plugins: vec![summary.clone()],
     }]);
-    let cwd = chat.config.cwd.clone();
+    let cwd = chat.config.cwd.to_path_buf();
     chat.on_plugins_loaded(cwd.clone(), Ok(response));
     chat.add_plugins_output();
     let mut plugin = plugins_test_detail(
@@ -690,7 +690,7 @@ async fn plugin_detail_popup_snapshot_shows_npm_source() {
     let response = plugins_test_response(vec![plugins_test_curated_marketplace(vec![
         summary.clone(),
     ])]);
-    let cwd = chat.config.cwd.clone();
+    let cwd = chat.config.cwd.to_path_buf();
     chat.on_plugins_loaded(cwd.clone(), Ok(response));
     chat.add_plugins_output();
     let plugin = plugins_test_detail(
@@ -729,7 +729,7 @@ async fn plugin_detail_popup_distinguishes_admin_installed_from_enabled() {
     let response = plugins_test_response(vec![plugins_test_curated_marketplace(vec![
         summary.clone(),
     ])]);
-    let cwd = chat.config.cwd.clone();
+    let cwd = chat.config.cwd.to_path_buf();
     chat.on_plugins_loaded(cwd.clone(), Ok(response));
     chat.add_plugins_output();
     let mut plugin = plugins_test_detail(
@@ -853,7 +853,7 @@ async fn plugin_detail_unmaterialized_default_uses_remote_install_path() {
             /*installed*/ false,
         )
     };
-    let cwd = chat.config.cwd.clone();
+    let cwd = chat.config.cwd.to_path_buf();
     chat.on_plugins_loaded(
         cwd.clone(),
         Ok(plugins_test_response(vec![PluginMarketplaceEntry {
@@ -930,7 +930,7 @@ async fn plugin_detail_remote_uninstall_uses_remote_plugin_id() {
         Some("Issue tracking."),
         /*installed*/ true,
     );
-    let cwd = chat.config.cwd.clone();
+    let cwd = chat.config.cwd.to_path_buf();
     chat.on_plugins_loaded(
         cwd.clone(),
         Ok(plugins_test_response(vec![
@@ -995,7 +995,7 @@ async fn plugin_detail_remote_without_remote_id_disables_uninstall_action() {
             PluginInstallPolicy::Available,
         )
     };
-    let cwd = chat.config.cwd.clone();
+    let cwd = chat.config.cwd.to_path_buf();
     chat.on_plugins_loaded(
         cwd.clone(),
         Ok(plugins_test_response(vec![
@@ -1062,7 +1062,7 @@ async fn plugin_detail_popup_shows_local_share_context_as_read_only_snapshot() {
     let response = plugins_test_response(vec![plugins_test_curated_marketplace(vec![
         summary.clone(),
     ])]);
-    let cwd = chat.config.cwd.clone();
+    let cwd = chat.config.cwd.to_path_buf();
     chat.on_plugins_loaded(cwd.clone(), Ok(response));
     chat.add_plugins_output();
     let mut detail = plugins_test_detail(summary, Some("Workspace docs."), &[], &[], &[], &[]);
@@ -1096,7 +1096,7 @@ async fn plugin_detail_popup_shows_admin_disabled_status_snapshot() {
     let response = plugins_test_response(vec![plugins_test_curated_marketplace(vec![
         summary.clone(),
     ])]);
-    let cwd = chat.config.cwd.clone();
+    let cwd = chat.config.cwd.to_path_buf();
     chat.on_plugins_loaded(cwd.clone(), Ok(response));
     chat.add_plugins_output();
     chat.on_plugin_detail_loaded(
@@ -1240,7 +1240,7 @@ async fn plugins_popup_remote_section_fallback_states_when_remote_plugin_disable
     };
 
     chat.add_plugins_output();
-    let cwd = chat.config.cwd.clone();
+    let cwd = chat.config.cwd.to_path_buf();
     chat.on_plugins_loaded(
         cwd.to_path_buf(),
         Ok(plugins_test_response(vec![
@@ -1275,7 +1275,7 @@ async fn plugins_popup_remote_section_fallback_states_when_remote_plugin_disable
     let (mut remote_chat, _rx, _op_rx) = make_chatwidget_manual(/*model_override*/ None).await;
     remote_chat.set_feature_enabled(Feature::Plugins, /*enabled*/ true);
     remote_chat.add_plugins_output();
-    let remote_cwd = remote_chat.config.cwd.clone();
+    let remote_cwd = remote_chat.config.cwd.to_path_buf();
     remote_chat.on_plugins_loaded(
         remote_cwd,
         Ok(plugins_test_response(vec![
@@ -1476,7 +1476,7 @@ async fn plugin_detail_error_popup_skips_disabled_row_numbering() {
             PluginInstallPolicy::Available,
         ),
     ])]);
-    let cwd = chat.config.cwd.clone();
+    let cwd = chat.config.cwd.to_path_buf();
     chat.on_plugins_loaded(cwd.clone(), Ok(response));
     chat.add_plugins_output();
     chat.on_plugin_detail_loaded(cwd, Err("Failed to load plugin details.".to_string()));
@@ -1548,7 +1548,7 @@ async fn plugins_popup_refresh_preserves_selected_row_position() {
             PluginInstallPolicy::Available,
         ),
     ])]);
-    let cwd = chat.config.cwd.clone();
+    let cwd = chat.config.cwd.to_path_buf();
     chat.on_plugins_loaded(cwd, Ok(refreshed));
 
     let after = render_bottom_popup(&chat, /*width*/ 100);
@@ -1621,7 +1621,7 @@ async fn plugins_popup_refreshes_installed_counts_after_install() {
             PluginInstallPolicy::Available,
         ),
     ])]);
-    let cwd = chat.config.cwd.clone();
+    let cwd = chat.config.cwd.to_path_buf();
     chat.on_plugins_loaded(cwd, Ok(refreshed));
 
     let after = render_bottom_popup(&chat, /*width*/ 100);
@@ -3147,7 +3147,7 @@ async fn experimental_features_popup_snapshot() {
 }
 
 #[tokio::test]
-async fn experimental_features_toggle_saves_on_exit() {
+async fn experimental_features_cancel_discards_toggle() {
     let (mut chat, mut rx, _op_rx) = make_chatwidget_manual(/*model_override*/ None).await;
 
     let mut keymap = crate::keymap::RuntimeKeymap::defaults().list;
@@ -3176,25 +3176,8 @@ async fn experimental_features_toggle_saves_on_exit() {
     );
 
     chat.handle_key_event(KeyEvent::new(KeyCode::F(2), KeyModifiers::NONE));
-    assert!(
-        !chat.has_active_view(),
-        "remapped cancel must save and close"
-    );
-
-    let mut updates = None;
-    while let Ok(event) = rx.try_recv() {
-        if let AppEvent::SaveExperimentalFeatures {
-            updates: event_updates,
-            ..
-        } = event
-        {
-            updates = Some(event_updates);
-            break;
-        }
-    }
-
-    let updates = updates.expect("expected SaveExperimentalFeatures event");
-    assert_eq!(updates, vec![(expected_feature.key().to_string(), true)]);
+    assert!(!chat.has_active_view(), "remapped cancel must close");
+    assert!(rx.try_recv().is_err(), "cancel must discard the toggle");
 }
 
 #[tokio::test]

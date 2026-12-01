@@ -13,6 +13,9 @@ startup --experimental_remote_repo_contents_cache
 # rules_python 2.x requires symlink support for Windows Python launchers.
 startup --windows_enable_symlinks
 
+# Start Python launchers with their declared interpreter on lean workers.
+common --@rules_python//python/config_settings:bootstrap_impl=script
+
 common --experimental_platform_in_output_dir
 
 # Match Cargo's MSVC static CRT policy and V8's allocator linkage. Only the
@@ -56,8 +59,8 @@ common --test_env=RUST_MIN_STACK=8388608 # 8 MiB
 
 common --test_output=errors
 common --nobuild_runfile_links
-# These settings tune BuildBuddy/RBE behavior but do not contact a remote
-# service unless a `buildbuddy-*` configuration below supplies an endpoint.
+# These settings tune remote cache and execution behavior. They do not
+# configure a remote service.
 common --remote_download_toplevel
 common --remote_timeout=3600
 common --noexperimental_throttle_remote_action_building
@@ -94,9 +97,9 @@ common:buildbuddy-openai-rbe --remote_executor=grpcs://openai.buildbuddy.io
 # memory in exchange for higher download concurrency.
 common --jobs=30
 
-# Shared remote execution policy. The endpoint-bearing `buildbuddy-*-rbe`
-# configurations include this group; CI configs override TestRunner below
-# when tests must remain local on their runner.
+# Shared remote execution policy for callers that provide an approved remote
+# executor. CI configs override TestRunner below when tests must remain local
+# on their runner.
 common:remote --strategy=remote
 # Native Mac voice actions need the local Apple tools; Linux remains remote.
 common:macos --strategy=VoiceNativePrefix=remote,sandboxed,local

@@ -48,6 +48,24 @@ async fn copilot_distribution_disables_backend_calls_even_with_a_local_override(
 }
 
 #[tokio::test]
+async fn copilot_distribution_disables_audio_transcription() {
+    let server = MockServer::start().await;
+    let client = Client::new(
+        server.uri(),
+        HttpClientFactory::new(OutboundProxyPolicy::ReqwestDefault),
+    );
+    let error = client
+        .transcribe_audio("audio/mp4", b"audio")
+        .await
+        .unwrap_err();
+    assert_eq!(
+        error.to_string(),
+        codex_http_client::OPENAI_DISABLED_MESSAGE
+    );
+    assert!(server.received_requests().await.unwrap().is_empty());
+}
+
+#[tokio::test]
 async fn client_preserves_supplied_factory_and_typed_policy_denial() {
     let controller = codex_http_client::NetworkPolicyController::default();
     let client = Client::new(

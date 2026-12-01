@@ -130,7 +130,7 @@ async fn plugins_popup_preserves_workspace_tab_across_load_and_detail_navigation
         )],
     );
     chat.add_plugins_output();
-    let cwd = chat.config.cwd.clone();
+    let cwd = chat.config.cwd.to_path_buf();
     chat.on_plugins_loaded(
         cwd.clone(),
         Ok(plugins_test_response(vec![
@@ -190,7 +190,7 @@ async fn plugins_popup_remote_local_dedupe_prefers_installed_remote_after_mapped
             PluginInstallPolicy::Available,
         )
     };
-    let cwd = chat.config.cwd.clone();
+    let cwd = chat.config.cwd.to_path_buf();
     render_loaded_plugins_popup(
         &mut chat,
         plugins_test_response(vec![plugins_test_curated_marketplace(vec![local_summary])]),
@@ -254,7 +254,7 @@ async fn plugin_detail_not_installable_plugin_disables_install_action() {
         /*enabled*/ true,
         PluginInstallPolicy::NotAvailable,
     );
-    let cwd = chat.config.cwd.clone();
+    let cwd = chat.config.cwd.to_path_buf();
     chat.on_plugins_loaded(
         cwd.clone(),
         Ok(plugins_test_response(vec![

@@ -70,7 +70,7 @@ async fn config_toggle_save_uses_host_config_and_applies_live_while_offline() ->
     app.config = config.clone();
     app.local_settings = LocalSettings::from(&config);
     app.launch_cwd = local_cwd.to_path_buf();
-    app.config.cwd = session_cwd.to_path_buf();
+    app.config.cwd = session_cwd.clone();
     app.loader_overrides = loader_overrides;
     app.app_server_target = AppServerTarget::Remote {
         endpoint: crate::RemoteAppServerEndpoint::WebSocket {
@@ -83,7 +83,7 @@ async fn config_toggle_save_uses_host_config_and_applies_live_while_offline() ->
     let mut tui = crate::tui::test_support::make_test_tui()?;
     let mut app_server = Box::pin(crate::start_embedded_app_server_for_picker(&app.config)).await?;
     let mut session_config = config;
-    session_config.cwd = session_cwd.to_path_buf();
+    session_config.cwd = session_cwd.clone();
     let init = app.chatwidget_init_for_forked_or_resumed_thread(
         &mut tui,
         session_config,
@@ -138,10 +138,39 @@ async fn config_toggle_save_uses_host_config_and_applies_live_while_offline() ->
     assert_eq!(app.launch_cwd, local_cwd.to_path_buf());
     assert_eq!(
         (&app.config.cwd, &app.chat_widget.config_ref().cwd),
-        (&session_cwd.to_path_buf(), &session_cwd.to_path_buf()),
+        (&session_cwd, &session_cwd),
     );
 
     app_server.shutdown().await?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn mouse_scroll_speed_save_updates_local_settings_and_config_file() -> Result<()> {
+    let mut app = Box::pin(make_test_app()).await;
+    let mut tui = crate::tui::test_support::make_test_tui()?;
+    app.save_config_preference(&mut tui, ConfigPreference::MouseScrollSpeed(1.5))
+        .await;
+    app.prepare_conversation(
+        ratatui::layout::Rect::new(
+            /*x*/ 0, /*y*/ 0, /*width*/ 80, /*height*/ 24,
+        ),
+        /*conversation_inset*/ None,
+        &tui.frame_requester(),
+    );
+
+    let saved: toml::Value = toml::from_str(&std::fs::read_to_string(
+        &app.local_settings.user_config_path,
+    )?)?;
+    assert_eq!(
+        (
+            saved["tui"]["mouse_scroll_speed"].as_float(),
+            app.local_settings.tui.mouse_scroll_speed,
+            app.chat_widget.config_panel_tui.mouse_scroll_speed,
+            app.transcript_view.mouse_scroll_speed,
+        ),
+        (Some(1.5), Some(1.5), Some(1.5), 1.5),
+    );
     Ok(())
 }
 

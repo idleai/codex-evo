@@ -87,10 +87,8 @@ url = "ws://127.0.0.1:2"
     let started: ThreadStartResponse = mcp.read_response(request_id).await?;
     let environment_a = ThreadEnvironment {
         environment_id: "remote-a".to_string(),
-        cwd: codex_utils_path_uri::LegacyAppPathString::from_path(&started.cwd),
-        runtime_workspace_roots: vec![codex_utils_path_uri::LegacyAppPathString::from_path(
-            &started.cwd,
-        )],
+        cwd: started.cwd.clone(),
+        runtime_workspace_roots: vec![started.cwd.clone()],
     };
     let environment_b = ThreadEnvironment {
         environment_id: "remote-b".to_string(),

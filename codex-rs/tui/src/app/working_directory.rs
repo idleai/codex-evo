@@ -27,7 +27,7 @@ pub(super) struct ManagedWorktreeAttach {
 /// A /cd request awaiting a fresh event-loop iteration.
 pub(super) struct PendingWorkingDirectoryChange {
     pub(super) source_thread_id: ThreadId,
-    pub(super) source_cwd: PathBuf,
+    pub(super) source_cwd: AbsolutePathBuf,
     pub(super) destination: AbsolutePathBuf,
 }
 
@@ -493,8 +493,13 @@ impl App {
                     == config.permissions.active_permission_profile()
         };
         if session.thread_id == thread_id
-            || crate::session_resume::cwds_differ(session.cwd.as_path(), cwd.as_path())
-            || session.runtime_workspace_roots != config.workspace_roots
+            || crate::session_resume::cwds_differ(&session.cwd.to_path_buf(), cwd.as_path())
+            || session.runtime_workspace_roots
+                != config
+                    .workspace_roots
+                    .iter()
+                    .map(codex_utils_path_uri::PathUri::from_abs_path)
+                    .collect::<Vec<_>>()
             || !permissions_match
         {
             if session.thread_id != thread_id {

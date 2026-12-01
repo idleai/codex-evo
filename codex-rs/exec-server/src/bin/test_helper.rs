@@ -33,7 +33,7 @@ fn main() {
     #[cfg(target_os = "linux")]
     if Path::new(&argv0).file_name()
         == Some(OsStr::new(
-            codex_sandboxing::landlock::CODEX_LINUX_SANDBOX_ARG0,
+            codex_sandboxing::linux::CODEX_LINUX_SANDBOX_ARG0,
         ))
     {
         codex_linux_sandbox::run_main();

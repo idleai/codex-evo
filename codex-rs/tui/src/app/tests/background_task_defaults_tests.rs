@@ -2,6 +2,7 @@
 
 use super::*;
 use crate::app::agents_overview::AGENTS_OVERVIEW_VIEW_ID;
+use crate::app::session_lifecycle::FreshSessionStart;
 use crate::app::tests::session_lifecycle_requests::HistoryCapabilities;
 use crate::app::tests::session_lifecycle_requests::recorded_params;
 use crate::app::tests::session_lifecycle_requests::start_recording_app_server_with_history;
@@ -412,7 +413,7 @@ async fn command_center_new_reads_server_defaults_for_actual_destination() -> Re
             "{mode} {expected_cwd}"
         );
         if mode.starts_with("remote") && !launch_override {
-            assert_eq!(app.config.cwd, launch.path().to_path_buf());
+            assert_eq!(app.config.cwd, launch.path().to_path_buf().abs());
             assert_ne!(starts[0]["sandbox"], "danger-full-access");
             assert_ne!(starts[0]["approvalPolicy"], "never");
         }
@@ -912,7 +913,7 @@ async fn command_center_new_restores_blank_drafts_and_builtin_permissions() -> R
     app.start_fresh_session(
         &mut tui,
         &mut server,
-        /*session_start_source*/ None,
+        FreshSessionStart::PreserveCurrentView(None),
         /*initial_user_message*/ None,
         /*new_thread_name*/ None,
     )
@@ -1175,7 +1176,7 @@ async fn command_center_new_checkout_and_worktree_preserve_source_and_default_br
         }
         let (mut app, mut events, _) = make_test_app_with_channels().await;
         app.config.codex_home = home.clone().abs();
-        app.config.cwd = selected.cwd.clone();
+        app.config.cwd = selected.cwd.clone().abs();
         app.chat_widget.windows_sandbox_local_server = cfg!(target_os = "windows");
         app.harness_overrides.cwd = Some(selected.cwd.clone());
         trust_launch_folder(&mut app);
@@ -1219,7 +1220,7 @@ async fn command_center_new_checkout_and_worktree_preserve_source_and_default_br
                     return Ok::<_, color_eyre::Report>(());
                 }
             }
-            color_eyre::eyre::bail!("permissions menu event stream closed")
+            color_eyre::eyre::bail!("permissions menu event stream closed");
         })
         .await??;
         app.chat_widget.handle_key_event(KeyCode::Up.into());
@@ -1232,7 +1233,7 @@ async fn command_center_new_checkout_and_worktree_preserve_source_and_default_br
             app.chat_widget.config_ref().approvals_reviewer,
             ApprovalsReviewer::User
         );
-        app.new_agents_overview_worktree(&mut tui, &mut server, Some(selected.cwd.clone()))
+        app.new_agents_overview_worktree(&mut tui, &mut server, Some(selected.cwd.clone().abs()))
             .await;
         assert!(app.pending_managed_worktree_creation);
         let result = tokio::time::timeout(Duration::from_secs(30), async {

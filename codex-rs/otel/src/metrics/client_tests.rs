@@ -26,7 +26,7 @@ fn copilot_distribution_rejects_explicit_openai_metrics_exporters() {
         },
     ] {
         assert!(matches!(
-            build_otlp_metric_exporter(exporter, Temporality::Cumulative, &factory),
+            build_otlp_metric_exporter(exporter, Temporality::Cumulative, &factory, None, None),
             Err(MetricsError::InvalidConfig { .. })
         ));
     }

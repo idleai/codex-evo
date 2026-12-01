@@ -79,8 +79,14 @@ async fn check_fork_dispatch(mode: ThreadParamsMode) -> Result<()> {
             app.resume_model_settings(),
         )
         .await?;
-    let expected_roots = vec![remote_cwd.into_path_buf(), server_root.into_path_buf()];
-    assert_eq!(started.session.runtime_workspace_roots, expected_roots);
+    let expected_roots = vec![remote_cwd, server_root];
+    assert_eq!(
+        started.session.runtime_workspace_roots,
+        expected_roots
+            .iter()
+            .map(codex_utils_path_uri::PathUri::from_abs_path)
+            .collect::<Vec<_>>()
+    );
     app.enqueue_primary_thread_session(started.session, started.turns)
         .await?;
     app.thread_event_listener_tasks
