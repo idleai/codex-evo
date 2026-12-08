@@ -887,11 +887,13 @@ const EXEC_DISPLAY_LAYOUT: ExecDisplayLayout = ExecDisplayLayout::new(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::exec_command::split_command_string;
     use crate::render::line_utils::prefix_lines;
     use crate::render::line_utils::push_owned_lines;
     use crate::wrapping::adaptive_wrap_line;
     use codex_app_server_protocol::CommandExecutionSource as ExecCommandSource;
     use pretty_assertions::assert_eq;
+    use std::time::Duration;
 
     fn render_line_text(line: &Line<'static>) -> String {
         line.spans
@@ -1151,6 +1153,26 @@ mod tests {
             "truncated_live_output_preview_and_transcript",
             (preview, compact, transcript)
         );
+    }
+
+    #[test]
+    fn remote_windows_powershell_run_shows_only_the_script() {
+        let script = r"$rd=Join-Path $env:TEMP 'store fronts\dec4'";
+        let shell = r"C:\Program Files\PowerShell\7\pwsh.exe";
+        let command = shlex::try_join([shell, "-Command", script]).expect("app-server command");
+        let mut cell = new_active_exec_command(
+            "call-id".to_string(),
+            split_command_string(&command),
+            Vec::new(),
+            ExecCommandSource::UnifiedExecStartup,
+            None,
+            false,
+        );
+
+        let header = |cell: &ExecCell| cell.compact_hyperlink_lines(100)[0].line.to_string();
+        assert_eq!(header(&cell), format!("• Running {script}"));
+        assert!(cell.complete_call("call-id", CommandOutput::default(), Duration::ZERO));
+        assert_eq!(header(&cell), format!("• Ran {script}"));
     }
 
     #[test]

@@ -1,7 +1,7 @@
 use crate::bash::extract_bash_command;
 use crate::bash::try_parse_shell;
 use crate::bash::try_parse_word_only_commands_sequence;
-use crate::powershell::extract_powershell_command;
+use crate::powershell::extract_powershell_command_for_display;
 use codex_protocol::parse_command::ParsedCommand;
 use shlex::split as shlex_split;
 use shlex::try_join as shlex_try_join;
@@ -36,9 +36,9 @@ pub fn tokenize_powershell_command(command: &str) -> Vec<String> {
     tokens
 }
 
-/// Extracts the shell and script from a command, regardless of platform
+/// Extracts the shell and script for display, including commands from a remote host.
 pub fn extract_shell_command(command: &[String]) -> Option<(&str, &str)> {
-    extract_bash_command(command).or_else(|| extract_powershell_command(command))
+    extract_bash_command(command).or_else(|| extract_powershell_command_for_display(command))
 }
 
 /// DO NOT REVIEW THIS CODE BY HAND
@@ -1405,18 +1405,36 @@ mod tests {
 
     #[test]
     fn powershell_with_path_is_stripped() {
-        let command = if cfg!(windows) {
-            "C:\\windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe"
-        } else {
-            "/usr/local/bin/powershell.exe"
-        };
+        let script = r"Write-Host 'C:\path with spaces\file.txt'";
+        for shell in [
+            "/usr/local/bin/powershell.exe",
+            r"C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe",
+            r"C:\Program Files\PowerShell\7\pwsh.exe",
+            r"\\server\share\PowerShell\PWSH.EXE",
+        ] {
+            let command = vec_str(&[shell, "-NoProfile", "-c", script]);
+            assert_eq!(extract_shell_command(&command), Some((shell, script)));
+            assert_parsed(
+                &command,
+                vec![ParsedCommand::Unknown {
+                    cmd: script.to_string(),
+                }],
+            );
+        }
+    }
 
-        assert_parsed(
-            &vec_str(&[command, "-NoProfile", "-c", "Write-Host hi"]),
-            vec![ParsedCommand::Unknown {
-                cmd: "Write-Host hi".to_string(),
-            }],
-        );
+    #[test]
+    fn only_complete_powershell_wrappers_are_stripped() {
+        let pwsh = r"C:\Program Files\PowerShell\7\pwsh.exe";
+        for args in [
+            vec_str(&[r"C:\tools\not-pwsh.exe", "-Command", "echo hi"]),
+            vec_str(&[r"C:\tools\pwsh.exe.bak", "-Command", "echo hi"]),
+            vec_str(&[pwsh, "-File", r"C:\scripts\run.ps1"]),
+            vec_str(&[pwsh, "-Command"]),
+            vec_str(&[pwsh, "-Command", "echo", "hi"]),
+        ] {
+            assert_eq!(extract_shell_command(&args), None);
+        }
     }
 }
 
@@ -1425,17 +1443,7 @@ pub fn parse_command_impl(command: &[String]) -> Vec<ParsedCommand> {
         return commands;
     }
 
-    let powershell_command = command
-        .first()
-        .filter(|shell| shell.contains('\\'))
-        .map(|shell| {
-            let mut normalized = command.to_vec();
-            normalized[0] = shell.rsplit(['/', '\\']).next().unwrap_or(shell).to_owned();
-            normalized
-        });
-    if let Some((_, script)) =
-        extract_powershell_command(powershell_command.as_deref().unwrap_or(command))
-    {
+    if let Some((_, script)) = extract_powershell_command_for_display(command) {
         let tokens = tokenize_powershell_command(script);
         if tokens
             .first()

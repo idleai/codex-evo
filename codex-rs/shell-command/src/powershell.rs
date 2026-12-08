@@ -1,12 +1,8 @@
-use std::path::PathBuf;
-
 use codex_utils_absolute_path::AbsolutePathBuf;
 
 use crate::command_safety::try_parse_powershell_commands;
 use crate::shell_detect::ShellType;
 use crate::shell_detect::detect_shell_type;
-
-const POWERSHELL_FLAGS: &[&str] = &["-nologo", "-noprofile", "-command", "-c"];
 
 /// Prefixed command for powershell shell calls to request UTF-8 console output.
 pub const UTF8_OUTPUT_PREFIX: &str =
@@ -41,31 +37,44 @@ pub fn prefix_powershell_script_with_utf8(command: &[String]) -> Vec<String> {
 /// Returns (`shell`, `script`) when the first arg is a PowerShell executable and a
 /// `-Command` (or `-c`) flag is present followed by a script string.
 pub fn extract_powershell_command(command: &[String]) -> Option<(&str, &str)> {
-    if command.len() < 3 {
+    let (shell, args) = command.split_first()?;
+    if detect_shell_type(shell) != Some(ShellType::PowerShell) {
         return None;
     }
+    Some((shell, powershell_script_args(args)?.first()?))
+}
 
-    let shell = &command[0];
-    if !matches!(
-        detect_shell_type(PathBuf::from(shell)),
-        Some(ShellType::PowerShell)
-    ) {
+pub(crate) fn extract_powershell_command_for_display(command: &[String]) -> Option<(&str, &str)> {
+    let (shell, args) = command.split_first()?;
+    let windows_path = matches!(shell.as_bytes(), [drive, b':', b'\\' | b'/', ..] if drive.is_ascii_alphabetic())
+        || shell.starts_with(r"\\")
+        || shell.starts_with("//");
+    let is_powershell = if windows_path {
+        let name = shell.rsplit(['/', '\\']).next()?;
+        ["pwsh", "pwsh.exe", "powershell", "powershell.exe"]
+            .iter()
+            .any(|known| name.eq_ignore_ascii_case(known))
+    } else {
+        detect_shell_type(shell) == Some(ShellType::PowerShell)
+    };
+    if !is_powershell {
         return None;
     }
+    let [script] = powershell_script_args(args)? else {
+        return None;
+    };
+    Some((shell, script))
+}
 
-    // Find the first occurrence of -Command (accept common short alias -c as well)
-    let mut i = 1usize;
-    while i + 1 < command.len() {
-        let flag = &command[i];
-        // Reject unknown flags
-        if !POWERSHELL_FLAGS.contains(&flag.to_ascii_lowercase().as_str()) {
+fn powershell_script_args(mut args: &[String]) -> Option<&[String]> {
+    while let Some((flag, rest)) = args.split_first() {
+        if flag.eq_ignore_ascii_case("-Command") || flag.eq_ignore_ascii_case("-c") {
+            return Some(rest);
+        }
+        if !flag.eq_ignore_ascii_case("-NoLogo") && !flag.eq_ignore_ascii_case("-NoProfile") {
             return None;
         }
-        if flag.eq_ignore_ascii_case("-Command") || flag.eq_ignore_ascii_case("-c") {
-            let script = &command[i + 1];
-            return Some((shell, script));
-        }
-        i += 1;
+        args = rest;
     }
     None
 }
