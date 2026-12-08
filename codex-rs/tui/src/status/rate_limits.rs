@@ -19,6 +19,7 @@ use codex_app_server_protocol::CreditsSnapshot as CoreCreditsSnapshot;
 use codex_app_server_protocol::RateLimitSnapshot;
 use codex_app_server_protocol::RateLimitWindow;
 use codex_app_server_protocol::SpendControlLimitSnapshot as CoreSpendControlLimitSnapshot;
+use codex_protocol::account::GITHUB_COPILOT_LIMIT_ID;
 use codex_protocol::num_format::format_with_separators;
 
 const STATUS_LIMIT_BAR_SEGMENTS: usize = 20;
@@ -102,6 +103,7 @@ impl RateLimitWindowDisplay {
 
 #[derive(Debug, Clone)]
 pub(crate) struct RateLimitSnapshotDisplay {
+    pub(super) is_github_copilot: bool,
     /// Canonical limit identifier (for example: `codex` or `codex_other`).
     pub limit_name: String,
     /// Optional normal model associated with this account-read quota alias.
@@ -164,6 +166,7 @@ pub(crate) fn rate_limit_snapshot_display_for_limit(
     clock_format: ClockFormat,
 ) -> RateLimitSnapshotDisplay {
     RateLimitSnapshotDisplay {
+        is_github_copilot: snapshot.limit_id.as_deref() == Some(GITHUB_COPILOT_LIMIT_ID),
         normal_model_slug: snapshot.normal_model_slug.clone(),
         limit_name,
         captured_at,
@@ -259,6 +262,10 @@ pub(crate) fn compose_rate_limit_data_many(
             })
             .unwrap_or(false);
 
+        if snapshot.is_github_copilot {
+            rows.extend(snapshot.copilot_rows());
+            continue;
+        }
         let limit_bucket_label = crate::model_catalog::model_display_name(&snapshot.limit_name);
         let show_limit_prefix = !limit_bucket_label.eq_ignore_ascii_case("codex");
         let primary_label = snapshot
@@ -362,6 +369,66 @@ pub(crate) fn compose_rate_limit_data_many(
         StatusRateLimitData::Stale(rows)
     } else {
         StatusRateLimitData::Available(rows)
+    }
+}
+
+impl RateLimitSnapshotDisplay {
+    fn copilot_rows(&self) -> Vec<StatusRateLimitRow> {
+        let mut rows = Vec::new();
+        if self
+            .credits
+            .as_ref()
+            .is_some_and(|credits| credits.unlimited)
+        {
+            rows.push(StatusRateLimitRow {
+                label: self.limit_name.clone(),
+                value: StatusRateLimitValue::Text("No individual limit reported".to_string()),
+            });
+        }
+        for (window, label, show_amounts) in [
+            (
+                &self.primary,
+                self.limit_name.as_str(),
+                self.secondary.is_none(),
+            ),
+            (&self.secondary, "Copilot additional usage", true),
+        ] {
+            if let Some(window) = window {
+                rows.push(StatusRateLimitRow {
+                    label: label.to_owned(),
+                    value: StatusRateLimitValue::Window {
+                        percent_used: window.used_percent,
+                        resets_at: window.resets_at.clone(),
+                        details: self
+                            .individual_limit
+                            .as_ref()
+                            .filter(|_| show_amounts)
+                            .map(|limit| format!("{} of {} credits used", limit.used, limit.limit)),
+                    },
+                });
+            }
+        }
+        rows
+    }
+
+    pub(crate) fn compact_copilot_quota(&self) -> Option<String> {
+        if let Some(window) = &self.primary {
+            return Some(format!(
+                "{} {}",
+                self.limit_name,
+                format_status_limit_summary(100.0 - window.used_percent)
+            ));
+        }
+        if let Some(window) = &self.secondary {
+            return Some(format!(
+                "Copilot additional {}",
+                format_status_limit_summary(100.0 - window.used_percent)
+            ));
+        }
+        self.credits
+            .as_ref()
+            .filter(|credits| credits.unlimited)
+            .map(|_| format!("{} · no individual limit", self.limit_name))
     }
 }
 
@@ -469,9 +536,48 @@ mod tests {
     }
 
     #[test]
+    fn github_copilot_pooled_usage_and_additional_budget_render_separately() {
+        let now = Local::now();
+        let mut pooled = RateLimitSnapshotDisplay {
+            is_github_copilot: true,
+            limit_name: "Copilot (125 credits used)".into(),
+            normal_model_slug: None,
+            captured_at: now,
+            primary: None,
+            secondary: None,
+            credits: Some(CreditsSnapshotDisplay {
+                has_credits: false,
+                unlimited: true,
+                balance: None,
+            }),
+            individual_limit: None,
+        };
+        assert_eq!(
+            pooled.compact_copilot_quota().as_deref(),
+            Some("Copilot (125 credits used) · no individual limit")
+        );
+        pooled.secondary = Some(window(25.0));
+        assert_eq!(
+            pooled.compact_copilot_quota().as_deref(),
+            Some("Copilot additional 75% left")
+        );
+        let StatusRateLimitData::Available(rows) = compose_rate_limit_data_many(&[pooled], now)
+        else {
+            panic!("expected pooled usage and additional budget")
+        };
+        assert_eq!(
+            rows.iter()
+                .map(|row| row.label.as_str())
+                .collect::<Vec<_>>(),
+            ["Copilot (125 credits used)", "Copilot additional usage"]
+        );
+    }
+
+    #[test]
     fn non_codex_single_limit_renders_combined_row() {
         let now = Local::now();
         let codex = RateLimitSnapshotDisplay {
+            is_github_copilot: false,
             limit_name: "codex".to_string(),
             normal_model_slug: None,
             captured_at: now,
@@ -485,6 +591,7 @@ mod tests {
             individual_limit: None,
         };
         let other = RateLimitSnapshotDisplay {
+            is_github_copilot: false,
             limit_name: "codex-other".to_string(),
             normal_model_slug: None,
             captured_at: now,
@@ -520,6 +627,7 @@ mod tests {
     fn non_codex_multi_limit_keeps_group_row() {
         let now = Local::now();
         let other = RateLimitSnapshotDisplay {
+            is_github_copilot: false,
             limit_name: "codex-other".to_string(),
             normal_model_slug: None,
             captured_at: now,

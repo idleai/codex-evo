@@ -218,6 +218,9 @@ impl ChatWidget {
         if !self.should_prefetch_rate_limits() {
             return None;
         }
+        if self.has_copilot_quota() {
+            return Some(std::time::Duration::from_secs(5 * 60));
+        }
         // Ignore unrelated model buckets; watch ordinary usage and the selected model's bucket.
         let used_percent = self
             .rate_limit_snapshots_by_limit_id
@@ -464,9 +467,16 @@ impl ChatWidget {
         self.stop_rate_limit_poller();
     }
 
-    #[cfg_attr(not(test), allow(dead_code))]
+    pub(super) fn has_copilot_quota(&self) -> bool {
+        self.requires_openai_auth
+            && matches!(
+                self.status_account_display,
+                Some(StatusAccountDisplay::GitHubCopilot { .. })
+            )
+    }
+
     pub(super) fn should_prefetch_rate_limits(&self) -> bool {
-        self.requires_openai_auth && self.has_chatgpt_account
+        (self.requires_openai_auth && self.has_chatgpt_account) || self.has_copilot_quota()
     }
 
     fn lower_cost_preset(&self) -> Option<ModelPreset> {

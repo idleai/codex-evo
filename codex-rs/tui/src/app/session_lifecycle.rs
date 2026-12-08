@@ -648,18 +648,18 @@ impl App {
         // Different providers can report identical account details.
         let provider_changed = thread_provider
             .is_some_and(|provider| provider != self.chat_widget.quota_provider_id());
-        let lost_chatgpt_account =
-            self.chat_widget.has_chatgpt_account() && !chat_widget.has_chatgpt_account();
-        if provider_changed || lost_chatgpt_account {
+        let same_account = chat_widget.status_account_display()
+            == self.chat_widget.status_account_display()
+            && chat_widget.has_chatgpt_account() == self.chat_widget.has_chatgpt_account()
+            && chat_widget.requires_openai_auth == self.chat_widget.requires_openai_auth;
+        if provider_changed || !same_account {
             self.rate_limit_hard_stop_generation =
                 self.rate_limit_hard_stop_generation.wrapping_add(1);
             self.rate_limit_refresh_state.invalidate_recovery();
         } else if self.rate_limit_refresh_state.has_pending_recovery() {
             chat_widget.hold_rate_limit_recovery();
         }
-        if chat_widget.status_account_display() == self.chat_widget.status_account_display()
-            && chat_widget.has_chatgpt_account() == self.chat_widget.has_chatgpt_account()
-        {
+        if same_account {
             if !provider_changed {
                 chat_widget.inherit_backend_banner_state(&mut self.chat_widget);
             }

@@ -17,12 +17,14 @@ use codex_login::GITHUB_COPILOT_DEFAULT_CLIENT_ID;
 use codex_login::GitHubCopilotLoginOptions;
 use codex_login::LoginOnboardingEntrypoint;
 use codex_login::complete_github_copilot_device_code_login;
+use codex_login::fetch_github_copilot_quota;
 use codex_login::login_with_bedrock_access_keys;
 use codex_login::login_with_github_copilot;
 use codex_login::request_github_copilot_device_code;
 use codex_mcp::ema_auth_scope;
 use codex_model_provider::is_supported_amazon_bedrock_region;
 use codex_otel::auth_storage::AuthStorageOriginator;
+use codex_protocol::account::GITHUB_COPILOT_LIMIT_ID;
 use codex_rmcp_client::EnterpriseOAuthCredentialGuard;
 
 mod backend_client;
@@ -1392,6 +1394,31 @@ impl AccountRequestProcessor {
                 "codex account authentication required to read rate limits",
             ));
         };
+
+        if let CodexAuth::GitHubCopilot(copilot) = &auth {
+            let snapshot = fetch_github_copilot_quota(copilot, http_client_factory)
+                .await
+                .map_err(|err| {
+                    internal_error(format!("failed to fetch GitHub Copilot quota: {err}"))
+                })?;
+            if self.auth_manager.auth_cached().as_ref() != Some(&auth) {
+                return Err(invalid_request(
+                    "account changed while reading GitHub Copilot quota",
+                ));
+            }
+            let rate_limits = codex_app_server_protocol::RateLimitSnapshot::from(snapshot);
+            return Ok(GetAccountRateLimitsResponse {
+                rate_limits_by_limit_id: Some(HashMap::from([(
+                    GITHUB_COPILOT_LIMIT_ID.to_owned(),
+                    rate_limits.clone(),
+                )])),
+                rate_limits,
+                ordinary_usage_allowed: None,
+                rate_limit_reset_credits: None,
+                account_id: None,
+                rate_limit_upsell: None,
+            });
+        }
 
         if !auth.uses_codex_backend() {
             return Err(invalid_request(

@@ -2,14 +2,21 @@ use std::collections::BTreeMap;
 use std::time::Duration;
 use std::time::Instant;
 
+use codex_http_client::ClientRouteClass;
 use codex_http_client::HttpClient;
+use codex_http_client::HttpClientFactory;
+use codex_http_client::RouteAwareClientPool;
 use codex_protocol::openai_models::ReasoningEffort;
 use http::StatusCode;
 use serde::Deserialize;
+use serde::de::DeserializeOwned;
 
 use crate::AuthRouteConfig;
 use crate::GitHubCopilotAuth;
 use crate::default_client::create_raw_auth_client;
+
+mod quota;
+pub use quota::fetch_github_copilot_quota;
 
 pub const GITHUB_COPILOT_CLIENT_ID_ENV_VAR: &str = "GITHUB_COPILOT_CLIENT_ID";
 /// Public OAuth application ID used by LiteLLM for GitHub Copilot device authorization.
@@ -301,11 +308,36 @@ async fn discover_copilot_entitlement(
     options: &GitHubCopilotLoginOptions,
     access_token: &str,
 ) -> std::io::Result<CopilotEntitlementResponse> {
-    let client = auth_client(&options.entitlement_url, &options.auth_route_config)?;
+    let entitlement: CopilotEntitlementResponse = read_copilot_entitlement(
+        options
+            .auth_route_config
+            .authentication_factory(&options.entitlement_url),
+        &options.entitlement_url,
+        access_token,
+    )
+    .await?;
+    if entitlement.endpoints.api.trim().is_empty() {
+        return Err(invalid_response_message(
+            "GitHub Copilot entitlement response is missing the API endpoint",
+        ));
+    }
+    Ok(entitlement)
+}
+
+async fn read_copilot_entitlement<T: DeserializeOwned>(
+    factory: HttpClientFactory,
+    endpoint: &str,
+    access_token: &str,
+) -> std::io::Result<T> {
+    let client = RouteAwareClientPool::new_without_redirects_or_request_logging(
+        factory,
+        ClientRouteClass::Auth,
+    )
+    .into_client();
     let response = client
-        .get(&options.entitlement_url)
+        .get(endpoint)
         .header("Accept", "application/vnd.github+json")
-        .header("Authorization", format!("Bearer {access_token}"))
+        .bearer_auth(access_token)
         .header("X-GitHub-Api-Version", GITHUB_USER_API_VERSION)
         .header("User-Agent", github_user_agent())
         .send()
@@ -323,16 +355,10 @@ async fn discover_copilot_entitlement(
             message,
         ));
     }
-    let entitlement = response
-        .json::<CopilotEntitlementResponse>()
+    response
+        .json::<T>()
         .await
-        .map_err(|err| invalid_response("GitHub Copilot entitlement", err))?;
-    if entitlement.endpoints.api.trim().is_empty() {
-        return Err(invalid_response_message(
-            "GitHub Copilot entitlement response is missing the API endpoint",
-        ));
-    }
-    Ok(entitlement)
+        .map_err(|err| invalid_response("GitHub Copilot entitlement", err))
 }
 
 async fn fetch_openai_responses_models(

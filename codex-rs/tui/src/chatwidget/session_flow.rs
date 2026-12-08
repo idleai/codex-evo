@@ -248,7 +248,8 @@ impl ChatWidget {
         self.refresh_model_display();
         self.refresh_status_surfaces();
         if previous_thread_id != self.thread_id
-            && self.should_prefetch_rate_limits()
+            && self.requires_openai_auth
+            && self.has_chatgpt_account
             && (self.current_model() == crate::model_catalog::LUNA_RESERVE_MODEL
                 || self.backend_banner_fallback().is_some())
         {

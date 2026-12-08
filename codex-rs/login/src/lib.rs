@@ -32,6 +32,7 @@ pub use github_copilot::GITHUB_COPILOT_DEFAULT_CLIENT_ID;
 pub use github_copilot::GitHubCopilotDeviceCode;
 pub use github_copilot::GitHubCopilotLoginOptions;
 pub use github_copilot::complete_github_copilot_device_code_login;
+pub use github_copilot::fetch_github_copilot_quota;
 pub use github_copilot::request_github_copilot_device_code;
 pub use server::LoginServer;
 pub use server::ServerOptions;

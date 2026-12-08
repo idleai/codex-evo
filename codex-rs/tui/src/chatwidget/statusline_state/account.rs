@@ -2,6 +2,7 @@
 
 use super::ChatWidget;
 use crate::status::RateLimitWindowDisplay;
+use codex_protocol::account::GITHUB_COPILOT_LIMIT_ID;
 use codex_protocol::protocol::RateLimitWindow;
 use serde::Serialize;
 
@@ -51,15 +52,20 @@ impl From<&RateLimitWindowDisplay> for RateLimitWindow {
 
 impl From<&ChatWidget> for Account {
     fn from(chat: &ChatWidget) -> Self {
-        let codex = chat
+        let limit_id = if chat.has_copilot_quota() {
+            GITHUB_COPILOT_LIMIT_ID
+        } else {
+            "codex"
+        };
+        let snapshot = chat
             .rate_limit_snapshots_by_limit_id
-            .get("codex")
+            .get(limit_id)
             .filter(|sample| sample.primary.is_some() || sample.secondary.is_some());
         Self {
-            rate_limits: codex
+            rate_limits: snapshot
                 .into_iter()
                 .map(|sample| RateLimit {
-                    limit_id: "codex",
+                    limit_id,
                     limit_name: (!sample.limit_name.is_empty()).then(|| sample.limit_name.clone()),
                     primary_limit: sample.primary.as_ref().map(Into::into),
                     secondary_limit: sample.secondary.as_ref().map(Into::into),

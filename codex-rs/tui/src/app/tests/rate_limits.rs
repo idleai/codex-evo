@@ -157,6 +157,46 @@ async fn backend_banner_state_survives_widget_replacement() -> Result<()> {
 }
 
 #[tokio::test]
+async fn github_copilot_account_switch_invalidates_in_flight_quota() -> Result<()> {
+    use crate::app::rate_limit_refresh::RateLimitReadStatus;
+    use crate::app::rate_limit_refresh::RateLimitRefreshOutcome;
+    use crate::status::StatusAccountDisplay;
+
+    let (mut app, _events, _ops) = make_test_app_with_channels().await;
+    let account = |login: &str| {
+        Some(StatusAccountDisplay::GitHubCopilot {
+            login: Some(login.to_owned()),
+            copilot_sku: None,
+        })
+    };
+    app.chat_widget.requires_openai_auth = true;
+    app.chat_widget
+        .update_account_state(account("old-login"), None, false, false);
+    let (request_id, generation) = app
+        .rate_limit_refresh_state
+        .start(
+            RateLimitRefreshOrigin::Periodic,
+            &mut app.rate_limit_hard_stop_generation,
+        )
+        .unwrap();
+    let mut tui = crate::tui::test_support::make_test_tui()?;
+    let mut init =
+        app.chatwidget_init_for_forked_or_resumed_thread(&mut tui, app.config.clone(), None);
+    init.status_account_display = account("new-login");
+    app.replace_chat_widget(ChatWidget::new_with_app_event(init));
+    assert_eq!(
+        app.rate_limit_refresh_state.finish(
+            request_id,
+            generation,
+            app.rate_limit_hard_stop_generation,
+            RateLimitReadStatus::Succeeded
+        ),
+        RateLimitRefreshOutcome::Ignore
+    );
+    Ok(())
+}
+
+#[tokio::test]
 async fn accepted_rate_limit_read_updates_billing_after_its_status_card_is_gone() -> Result<()> {
     use codex_protocol::account::PlanType;
 

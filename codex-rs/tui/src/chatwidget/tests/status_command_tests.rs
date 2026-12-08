@@ -32,6 +32,62 @@ async fn status_command_renders_immediately_and_refreshes_rate_limits_for_chatgp
 }
 
 #[tokio::test]
+async fn github_copilot_status_refreshes_only_for_the_active_provider() {
+    use codex_protocol::account::GITHUB_COPILOT_LIMIT_ID;
+
+    let (mut chat, mut events, _ops) = make_chatwidget_manual(None).await;
+    chat.requires_openai_auth = true;
+    chat.status_account_display = Some(StatusAccountDisplay::GitHubCopilot {
+        login: Some("octocat".into()),
+        copilot_sku: None,
+    });
+    assert!(!chat.has_chatgpt_account());
+    assert!(chat.rate_limit_refresh_interval().is_some());
+    chat.dispatch_command(SlashCommand::Status);
+    let Ok(AppEvent::InsertHistoryCell(card)) = events.try_recv() else {
+        panic!("expected status card")
+    };
+    let Ok(AppEvent::RefreshRateLimits {
+        origin: RateLimitRefreshOrigin::StatusCommand { request_id },
+    }) = events.try_recv()
+    else {
+        panic!("expected quota refresh")
+    };
+    let mut quota = snapshot(17.0);
+    quota.limit_id = Some(GITHUB_COPILOT_LIMIT_ID.into());
+    quota.limit_name = Some("Copilot credits".into());
+    quota.secondary = None;
+    chat.finish_status_rate_limit_refresh(request_id, vec![quota]);
+    let rendered = lines_to_single_string(&card.display_lines(100));
+    assert!(rendered.contains("Copilot credits:"), "{rendered}");
+    assert!(rendered.contains("83% left"), "{rendered}");
+    assert!(!rendered.contains("chatgpt.com"));
+    assert_eq!(
+        chat.status_line_value_for_item(StatusLineItem::CopilotQuota)
+            .as_deref(),
+        Some("Copilot credits 83% left")
+    );
+    chat.thread_id = Some(ThreadId::new());
+    let state = serde_json::to_value(chat.statusline_state()).unwrap();
+    assert_eq!(
+        state["account"]["rate_limits"][0]["limit_id"],
+        GITHUB_COPILOT_LIMIT_ID
+    );
+
+    chat.requires_openai_auth = false;
+    assert!(chat.rate_limit_refresh_interval().is_none());
+    assert_eq!(
+        chat.status_line_value_for_item(StatusLineItem::CopilotQuota),
+        None
+    );
+    chat.dispatch_command(SlashCommand::Status);
+    assert!(
+        !std::iter::from_fn(|| events.try_recv().ok())
+            .any(|event| matches!(event, AppEvent::RefreshRateLimits { .. }))
+    );
+}
+
+#[tokio::test]
 async fn status_command_refresh_updates_cached_limits_for_future_status_outputs() {
     let (mut chat, mut rx, _op_rx) = make_chatwidget_manual(/*model_override*/ None).await;
     set_chatgpt_auth(&mut chat);

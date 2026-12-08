@@ -6,6 +6,8 @@ use ts_rs::TS;
 use crate::auth::KnownPlan;
 use crate::auth::PlanType as AuthPlanType;
 
+pub const GITHUB_COPILOT_LIMIT_ID: &str = "github_copilot";
+
 #[derive(Serialize, Deserialize, Copy, Clone, Debug, PartialEq, Eq, JsonSchema, TS, Default)]
 #[serde(rename_all = "lowercase")]
 #[ts(rename_all = "lowercase")]

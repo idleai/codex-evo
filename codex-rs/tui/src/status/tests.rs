@@ -65,6 +65,7 @@ use tempfile::TempDir;
 fn stale_monthly_limit_marks_fresh_rolling_snapshot_stale() {
     let now = Local::now();
     let snapshot = RateLimitSnapshotDisplay {
+        is_github_copilot: false,
         limit_name: "codex".to_string(),
         normal_model_slug: None,
         captured_at: now,
@@ -1972,6 +1973,7 @@ async fn transcript_overlay_remeasures_status_after_rate_limit_refresh() {
 
     handle.finish_rate_limit_refresh(
         &[RateLimitSnapshotDisplay {
+            is_github_copilot: false,
             limit_name: "spark".to_string(),
             normal_model_slug: None,
             captured_at: now,
