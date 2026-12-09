@@ -201,18 +201,13 @@ pub enum TransportEvent {
 pub enum ConnectionOrigin {
     Stdio,
     InProcess,
-    /// Owner-restricted local control socket; distinct from a TCP WebSocket listener.
-    LocalSocket,
-    /// Workspace-scoped connection authenticated by the Idle runtime grant service.
-    IdleRemote,
     WebSocket,
     RemoteControl,
 }
 
 static CONNECTION_ID_COUNTER: AtomicU64 = AtomicU64::new(0);
 
-/// Allocate an identity shared by built-in transports and daemon-owned adapters.
-pub fn next_connection_id() -> ConnectionId {
+fn next_connection_id() -> ConnectionId {
     ConnectionId(CONNECTION_ID_COUNTER.fetch_add(1, Ordering::Relaxed))
 }
 

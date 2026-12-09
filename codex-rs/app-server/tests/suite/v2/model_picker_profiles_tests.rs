@@ -37,10 +37,13 @@ use tokio::time::timeout;
 use wiremock::MockServer;
 
 const MODEL: &str = "deepseek-v4-flash";
-const REGISTRY: &str = "model_picker_profiles = { deepseek-v4-flash = 'dsv4' }";
 const WAIT: Duration = Duration::from_secs(/*secs*/ 20);
 
-fn write_profile(home: &Path, endpoint: &str) -> Result<()> {
+fn picker_registry(profile: &str) -> String {
+    format!("model_picker_profiles = {{ {MODEL} = '{profile}' }}")
+}
+
+fn write_profile(home: &Path, profile: &str, endpoint: &str) -> Result<()> {
     let mut model = model_info_from_slug(MODEL);
     model.display_name = "DeepSeek V4.1 Flash (local)".to_string();
     model.visibility = ModelVisibility::List;
@@ -55,7 +58,7 @@ fn write_profile(home: &Path, endpoint: &str) -> Result<()> {
     let instructions = home.join("deepseek-prompt.txt");
     std::fs::write(&instructions, "DEEPSEEK_PROFILE_INSTRUCTIONS")?;
     std::fs::write(
-        home.join("dsv4.config.toml"),
+        home.join(format!("{profile}.config.toml")),
         format!(
             r#"
 model = "{MODEL}"
@@ -123,9 +126,9 @@ async fn picker_profile_routes_new_threads_and_restores_the_route(
     let target_mock = responses::mount_sse_once(&target, body).await;
     let home = TempDir::new()?;
     MockResponsesConfig::new(&native.uri())
-        .with_root_config(REGISTRY)
+        .with_root_config(&picker_registry("dsv4"))
         .write(home.path())?;
-    write_profile(home.path(), &target.uri())?;
+    write_profile(home.path(), "dsv4", &target.uri())?;
     let mut server = TestAppServer::builder()
         .with_codex_home(home.path())
         .build_initialized()
@@ -279,7 +282,7 @@ async fn picker_profile_stays_available_with_disabled_chatgpt_discovery() -> Res
     )
     .await;
     MockResponsesConfig::new(&native.uri())
-        .with_root_config(REGISTRY)
+        .with_root_config(&picker_registry("dsv4"))
         .with_provider_config("requires_openai_auth = true")
         .write(home.path())?;
     write_chatgpt_auth(
@@ -287,7 +290,7 @@ async fn picker_profile_stays_available_with_disabled_chatgpt_discovery() -> Res
         ChatGptAuthFixture::new("test-token").plan_type("pro"),
         AuthCredentialsStoreMode::File,
     )?;
-    write_profile(home.path(), &target.uri())?;
+    write_profile(home.path(), "dsv4", &target.uri())?;
     let mut server = TestAppServer::builder()
         .with_codex_home(home.path())
         .with_env_overrides(&[("OPENAI_API_KEY", None)])
@@ -320,9 +323,12 @@ async fn picker_profile_stays_available_with_disabled_chatgpt_discovery() -> Res
     Ok(())
 }
 
+#[test_case("dsv4"; "dsv4")]
+#[test_case("dsv41"; "dsv41")]
 #[tokio::test]
-async fn copilot_picker_keeps_all_account_models_and_routes_local_profile_without_credentials()
--> Result<()> {
+async fn copilot_picker_keeps_all_account_models_and_routes_local_profile_without_credentials(
+    profile: &str,
+) -> Result<()> {
     let target = MockServer::start().await;
     let body = responses::sse(vec![
         responses::ev_assistant_message("marker", "LOCAL_OK"),
@@ -332,9 +338,12 @@ async fn copilot_picker_keeps_all_account_models_and_routes_local_profile_withou
     let home = TempDir::new()?;
     std::fs::write(
         home.path().join("config.toml"),
-        format!("cli_auth_credentials_store = 'file'\n{REGISTRY}\n"),
+        format!(
+            "cli_auth_credentials_store = 'file'\n{}\n",
+            picker_registry(profile)
+        ),
     )?;
-    write_profile(home.path(), &target.uri())?;
+    write_profile(home.path(), profile, &target.uri())?;
     let models = vec!["gpt-5.6-sol".to_string(), "new-openai-model".to_string()];
     login_with_github_copilot(
         home.path(),
@@ -410,9 +419,9 @@ async fn picker_profile_respects_required_provider() -> Result<()> {
     let target = MockServer::start().await;
     let home = TempDir::new()?;
     MockResponsesConfig::new(&native.uri())
-        .with_root_config(REGISTRY)
+        .with_root_config(&picker_registry("dsv4"))
         .write(home.path())?;
-    write_profile(home.path(), &target.uri())?;
+    write_profile(home.path(), "dsv4", &target.uri())?;
     std::fs::write(
         home.path().join("requirements.toml"),
         "model_provider = 'mock_provider'\n",

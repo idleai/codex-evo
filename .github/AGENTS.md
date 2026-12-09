@@ -7,8 +7,8 @@ from this CI policy.
 
 Keep hosted preflight ahead of expensive jobs and preserve the `CI required`
 result. A skipped job is acceptable only when the selector explicitly excludes
-it. Keep the shipped CLI/app-server compile check and the core Idle runtime
-checks when changing target selection.
+it. Keep the shipped CLI/app-server compile check and the protocol and
+WebSocket authentication checks when changing target selection.
 
 Validate workflow edits with actionlint and `verify_idle_ci.py`. Run the
 selection/result helper tests when changing selection or the required result.

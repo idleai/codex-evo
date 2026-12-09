@@ -83,9 +83,6 @@ mod history_notes_extension;
 mod hooks_list;
 mod host_skills;
 mod https_mock;
-#[path = "idle_runner_tests.rs"]
-mod idle_runner;
-mod idle_runtime;
 mod imagegen_extension;
 mod initialize;
 mod luna_reserve;

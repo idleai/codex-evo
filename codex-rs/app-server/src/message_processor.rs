@@ -160,7 +160,6 @@ pub(crate) struct MessageProcessor {
     models_refresh_worker: ModelsRefreshWorker,
     turn_cost_worker: Option<TurnCostWorker>,
     skills_watcher: Arc<SkillsWatcher>,
-    idle_runtime: Arc<crate::idle_runtime::IdleRuntime>,
     account_processor: Arc<AccountRequestProcessor>,
     apps_processor: AppsRequestProcessor,
     catalog_processor: CatalogRequestProcessor,
@@ -367,11 +366,6 @@ impl MessageProcessor {
         let goal_service = Arc::new(GoalService::new());
         let turn_admission = TurnAdmission::default();
         let turn_start_admission: Arc<dyn TurnStartAdmission> = Arc::new(turn_admission.clone());
-        let idle_runtime = Arc::new(crate::idle_runtime::IdleRuntime::new(
-            &config.codex_home,
-            installation_id.clone(),
-            Some(Arc::clone(&turn_start_admission)),
-        ));
         let extension_event_sink =
             app_server_extension_event_sink(outgoing.clone(), thread_state_manager.clone());
         let mut queue_service = None;
@@ -413,7 +407,6 @@ impl MessageProcessor {
                         http_client_factory: config.http_client_factory(),
                         queue_service: queue_service.clone(),
                         turn_start_admission: Some(Arc::clone(&turn_start_admission)),
-                        idle_runtime: Arc::clone(&idle_runtime),
                     },
                 ),
                 Arc::new(CodexHomeUserInstructionsProvider::new(
@@ -583,9 +576,7 @@ impl MessageProcessor {
             turn_cost_worker.as_ref().map(TurnCostWorker::handle),
             config_warnings.clone(),
             sample_responses,
-            Arc::clone(&idle_runtime),
         );
-        idle_runtime.monitor_runners(Arc::downgrade(&thread_manager));
         let turn_processor = TurnRequestProcessor::new(
             Arc::clone(&thread_manager),
             outgoing.clone(),
@@ -660,7 +651,6 @@ impl MessageProcessor {
             models_refresh_worker,
             turn_cost_worker,
             skills_watcher,
-            idle_runtime,
             account_processor,
             apps_processor,
             catalog_processor,
@@ -856,21 +846,10 @@ impl MessageProcessor {
             let Ok(_permit) = self.turn_admission.admit() else {
                 break;
             };
-            let saved = snapshot.interrupted.remove(&thread_id);
-            // Shared inputs use their durable queue. A native turn that was
-            // interrupted by daemon loss must never be submitted a second time.
-            let saved = if ThreadId::from_string(&thread_id)
-                .ok()
-                .is_some_and(|id| self.idle_runtime.has_runner(id).unwrap_or(true))
-            {
-                None
-            } else {
-                saved
-            };
             if let Err(err) = self
                 .thread_processor
                 .thread_resume(
-                    ThreadResumeTarget::DaemonRecovery(saved),
+                    ThreadResumeTarget::DaemonRecovery(snapshot.interrupted.remove(&thread_id)),
                     codex_app_server_protocol::ThreadResumeParams {
                         thread_id: thread_id.clone(),
                         exclude_turns: true,
@@ -938,20 +917,11 @@ impl MessageProcessor {
     }
 
     pub(crate) async fn drain_background_tasks(&self) {
-        self.idle_runtime.shutdown().await;
         self.models_refresh_worker.shutdown();
         if let Some(worker) = &self.turn_cost_worker {
             worker.shutdown();
         }
         self.thread_processor.drain_background_tasks().await;
-    }
-
-    pub(crate) async fn start_idle_transport(
-        &self,
-        events: tokio::sync::mpsc::Sender<crate::transport::TransportEvent>,
-        cancel: CancellationToken,
-    ) {
-        self.idle_runtime.install_transport(events, cancel).await;
     }
 
     pub(crate) async fn cancel_active_login(&self) {
@@ -1012,20 +982,10 @@ impl MessageProcessor {
     /// Handle a standalone JSON-RPC response originating from the peer.
     pub(crate) async fn process_response(
         &self,
-        origin: crate::transport::ConnectionOrigin,
         connection_id: ConnectionId,
         response: JSONRPCResponse,
     ) {
         let JSONRPCResponse { id, result, .. } = response;
-        let thread_id = self.outgoing.pending_request_thread(&id).await;
-        if self
-            .idle_runtime
-            .runner_response(origin, connection_id, thread_id, &result)
-            .await
-            .is_err()
-        {
-            return;
-        }
         self.outgoing
             .notify_client_response(connection_id, id, result)
             .await
@@ -1047,15 +1007,9 @@ impl MessageProcessor {
         // connection outbound-ready. Websocket JSON-RPC calls pass `None` so
         // lib.rs can deliver connection-scoped initialize notifications first.
         outbound_initialized: Option<&AtomicBool>,
-        mut request_context: RequestContext,
+        request_context: RequestContext,
     ) -> Result<(), JSONRPCErrorError> {
         let connection_id = connection_request_id.connection_id;
-        self.idle_runtime
-            .authorize_request(session.origin, connection_id, &codex_request)?;
-        request_context.idle_runner = self
-            .idle_runtime
-            .runner_request(session.origin, connection_id, &codex_request)
-            .await?;
         if let ClientRequest::Initialize { request_id, params } = codex_request {
             let connection_initialized = self
                 .initialize_processor
@@ -1107,14 +1061,7 @@ impl MessageProcessor {
         );
 
         let (turn_admission, recheck_turn_admission) = match &codex_request {
-            ClientRequest::IdleWorkspaceAttach { .. }
-            | ClientRequest::IdleRelayConfigure { .. }
-            | ClientRequest::IdleConnectionInvite { .. }
-            | ClientRequest::IdleConnectionRevoke { .. }
-            | ClientRequest::IdleRelayStop { .. }
-            | ClientRequest::IdleCoordinationCall { .. }
-            | ClientRequest::IdleSessionCall { .. }
-            | ClientRequest::ThreadStart { .. }
+            ClientRequest::ThreadStart { .. }
             | ClientRequest::ThreadFork { .. }
             | ClientRequest::ThreadResume { .. }
             | ClientRequest::ThreadRevert { .. }
@@ -1269,46 +1216,6 @@ impl MessageProcessor {
             ClientRequest::Initialize { .. } => {
                 panic!("Initialize should be handled before initialized request dispatch");
             }
-            ClientRequest::IdleWorkspaceAttach { params, .. } => self
-                .idle_runtime
-                .attach(session.origin, connection_id, params)
-                .await
-                .map(|response| Some(response.into())),
-            ClientRequest::IdleRuntimeStatusRead { params, .. } => self
-                .idle_runtime
-                .status(session.origin, connection_id, params)
-                .await
-                .map(|response| Some(response.into())),
-            ClientRequest::IdleCoordinationCall { params, .. } => self
-                .idle_runtime
-                .coordination_call(session.origin, connection_id, params)
-                .await
-                .map(|response| Some(response.into())),
-            ClientRequest::IdleSessionCall { params, .. } => self
-                .thread_processor
-                .idle_session_call(session.origin, connection_id, params)
-                .await
-                .map(|response| Some(response.into())),
-            ClientRequest::IdleRelayConfigure { params, .. } => self
-                .idle_runtime
-                .configure(session.origin, params)
-                .await
-                .map(|response| Some(response.into())),
-            ClientRequest::IdleConnectionInvite { params, .. } => self
-                .idle_runtime
-                .invite(session.origin, params)
-                .await
-                .map(|response| Some(response.into())),
-            ClientRequest::IdleConnectionRevoke { params, .. } => self
-                .idle_runtime
-                .revoke(session.origin, params)
-                .await
-                .map(|response| Some(response.into())),
-            ClientRequest::IdleRelayStop { params, .. } => self
-                .idle_runtime
-                .stop(session.origin, params)
-                .await
-                .map(|response| Some(response.into())),
             ClientRequest::UserVerificationCancel { params, .. } => {
                 self.outgoing
                     .cancel_user_verification_request(&ConnectionRequestId {

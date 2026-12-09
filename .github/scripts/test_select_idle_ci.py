@@ -11,7 +11,7 @@ class SelectionTests(unittest.TestCase):
         self.directory = tempfile.TemporaryDirectory()
         self.addCleanup(self.directory.cleanup)
         self.root = Path(self.directory.name)
-        for crate in ("core", "app-server", "ext/idle-runtime", "utils/absolute-path"):
+        for crate in ("core", "app-server", "utils/absolute-path"):
             path = self.root / "codex-rs" / crate / "BUILD.bazel"
             path.parent.mkdir(parents=True)
             path.touch()
@@ -25,7 +25,8 @@ class SelectionTests(unittest.TestCase):
     def test_changed_leaf_selects_bounded_runtime_smoke_checks(self):
         plan = self.plan(["codex-rs/utils/absolute-path/src/lib.rs"])
         self.assertIn(
-            "//codex-rs/ext/idle-runtime:idle-runtime-grants-test", plan["query"]
+            "//codex-rs/app-server-protocol:app-server-protocol-unit-tests",
+            plan["query"],
         )
         self.assertIn(
             "//codex-rs/cli:cli-exec_server_websocket_auth-test", plan["query"]

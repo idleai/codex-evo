@@ -16,10 +16,6 @@ path = "src/bin/notify_capture.rs"
 name = "exec-server"
 path = "src/bin/exec_server.rs"
 
-[[bin]]
-name = "codex-app-server-test-idle-helper"
-path = "src/bin/idle_helper.rs"
-
 [lib]
 name = "codex_app_server"
 path = "src/lib.rs"
@@ -29,7 +25,6 @@ doctest = false
 workspace = true
 
 [dependencies]
-gethostname = { workspace = true }
 codex-agent-message-board-host = { workspace = true }
 codex-utils-process = { workspace = true }
 anyhow = { workspace = true }
@@ -66,7 +61,6 @@ codex-git-utils = { workspace = true }
 codex-file-watcher = { workspace = true }
 codex-hooks = { workspace = true }
 codex-history-notes-extension = { workspace = true }
-codex-idle-runtime = { workspace = true }
 codex-http-client = { workspace = true }
 codex-otel = { workspace = true }
 codex-plugin = { workspace = true }

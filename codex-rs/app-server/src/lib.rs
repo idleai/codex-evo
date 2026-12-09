@@ -128,7 +128,6 @@ mod filters;
 mod fs_watch;
 mod fuzzy_file_search;
 mod gateway_oauth_notifications;
-mod idle_runtime;
 mod image_url;
 pub mod in_process;
 mod log_write_warning;
@@ -1030,7 +1029,6 @@ pub async fn run_main_with_transport_options(
             .join("app-server-daemon/settings.json")
     });
     let processor_handle = tokio::spawn({
-        let idle_transport_event_tx = transport_event_tx.clone();
         let auth_manager = Arc::clone(&auth_manager);
         let initialize_notification_sender = outgoing_message_sender.clone();
         let outbound_control_tx = outbound_control_tx;
@@ -1077,9 +1075,6 @@ pub async fn run_main_with_transport_options(
         let mut remote_control_status = remote_control_status_rx.borrow().clone();
         let transport_shutdown_token = transport_shutdown_token.clone();
         async move {
-            processor
-                .start_idle_transport(idle_transport_event_tx, transport_shutdown_token.clone())
-                .await;
             let recovery_task = if managed_daemon {
                 match daemon_thread_recovery::start_recovery(
                     recovery_file.clone(),
@@ -1322,7 +1317,7 @@ pub async fn run_main_with_transport_options(
                                         }
                                     }
                                     JSONRPCMessage::Response(response) => {
-                                        processor.process_response(connection_state.session.origin, connection_id, response).await;
+                                        processor.process_response(connection_id, response).await;
                                     }
                                     JSONRPCMessage::Notification(notification) => {
                                         processor.process_notification(notification).await;
@@ -1362,9 +1357,7 @@ pub async fn run_main_with_transport_options(
                             Ok(thread_id) => {
                                 let mut initialized_connection_ids = Vec::new();
                                 for (connection_id, connection_state) in &connections {
-                                    if connection_state.origin != ConnectionOrigin::IdleRemote
-                                        && connection_state.session.initialized()
-                                    {
+                                    if connection_state.session.initialized() {
                                         initialized_connection_ids.push(*connection_id);
                                     }
                                 }

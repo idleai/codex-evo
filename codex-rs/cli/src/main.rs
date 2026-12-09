@@ -61,7 +61,6 @@ mod exec_args_tests;
 #[cfg(test)]
 #[path = "exec_server_args_tests.rs"]
 mod exec_server_args_tests;
-mod idle_cmd;
 mod marketplace_cmd;
 mod mcp_cmd;
 mod mcp_login;
@@ -172,7 +171,7 @@ enum Subcommand {
     Plugin(PluginCli),
 
     /// [experimental] Run the app server or related tooling.
-    AppServer(Box<AppServerCommand>),
+    AppServer(AppServerCommand),
 
     /// [experimental] Manage the app-server daemon with remote control enabled.
     RemoteControl(RemoteControlCommand),
@@ -608,8 +607,6 @@ struct AppServerCommand {
 #[derive(Debug, clap::Subcommand)]
 #[allow(clippy::enum_variant_names)]
 enum AppServerSubcommand {
-    /// Connect Idle workspaces through the local daemon's Dev Tunnel.
-    Idle(idle_cmd::IdleCommand),
     /// Manage the local app-server daemon.
     Daemon(AppServerDaemonCommand),
 
@@ -1283,7 +1280,7 @@ async fn dispatch_cli(
                 plugin_mcp_launch,
                 analytics_default_enabled,
                 auth,
-            } = *app_server_cli;
+            } = app_server_cli;
             let strict_config = app_server_strict_config || root_strict_config;
             reject_strict_config_for_app_server_subcommand(strict_config, subcommand.as_ref())?;
             reject_remote_mode_for_app_server_subcommand(
@@ -1511,7 +1508,6 @@ async fn dispatch_cli(
                     };
                     app_server_proxy::run(socket_path.as_path()).await?;
                 }
-                Some(AppServerSubcommand::Idle(idle)) => idle.run().await?,
                 Some(AppServerSubcommand::GenerateTs(gen_cli)) => {
                     let options = codex_app_server_protocol::GenerateTsOptions {
                         experimental_api: gen_cli.experimental,
@@ -2439,7 +2435,6 @@ fn reject_remote_mode_for_app_server_subcommand(
 fn app_server_subcommand_name(subcommand: Option<&AppServerSubcommand>) -> &'static str {
     match subcommand {
         None => "app-server",
-        Some(AppServerSubcommand::Idle(_)) => "app-server idle",
         Some(AppServerSubcommand::Daemon(daemon)) => match daemon.subcommand {
             AppServerDaemonSubcommand::Bootstrap(_) => "app-server daemon bootstrap",
             AppServerDaemonSubcommand::Start => "app-server daemon start",
@@ -3391,7 +3386,7 @@ enabled = true
         let Subcommand::AppServer(app_server) = cli.subcommand.expect("app-server present") else {
             unreachable!()
         };
-        *app_server
+        app_server
     }
 
     fn default_app_server_socket_path() -> AbsolutePathBuf {

@@ -4,9 +4,6 @@ mod daemon_continuation;
 #[path = "daemon_snapshot.rs"]
 mod daemon_snapshot;
 
-#[path = "thread_sessions.rs"]
-mod sessions;
-
 #[path = "realtime_history.rs"]
 mod realtime_history;
 
@@ -168,7 +165,7 @@ struct ThreadRevertRuntimeSnapshot {
     client_mcp_extensions: ClientMcpExtensions,
 }
 
-pub(super) fn native_runtime_workspace_roots(
+fn native_runtime_workspace_roots(
     roots: Vec<LegacyAppPathString>,
 ) -> Result<Vec<AbsolutePathBuf>, JSONRPCErrorError> {
     let roots = roots
@@ -577,7 +574,6 @@ pub(crate) struct ThreadRequestProcessor {
     pub(super) skills_watcher: Arc<SkillsWatcher>,
     pub(super) turn_cost_worker: Option<crate::turn_cost_worker::TurnCostWorkerHandle>,
     pub(super) initial_config_warnings: Arc<Vec<ConfigWarningNotification>>,
-    pub(super) idle_runtime: Arc<crate::idle_runtime::IdleRuntime>,
 }
 
 /// Whether resume attaches a client or restores a cold runtime during daemon startup.
@@ -620,7 +616,6 @@ impl ThreadRequestProcessor {
         turn_cost_worker: Option<crate::turn_cost_worker::TurnCostWorkerHandle>,
         initial_config_warnings: Vec<ConfigWarningNotification>,
         sample_responses: Arc<crate::thread_sample::SampleResponseRegistry>,
-        idle_runtime: Arc<crate::idle_runtime::IdleRuntime>,
     ) -> Self {
         Self {
             auth_manager,
@@ -642,7 +637,6 @@ impl ThreadRequestProcessor {
             skills_watcher,
             turn_cost_worker,
             initial_config_warnings: Arc::new(initial_config_warnings),
-            idle_runtime,
         }
     }
 
@@ -1325,7 +1319,6 @@ impl ThreadRequestProcessor {
         client_mcp_extensions: ClientMcpExtensions,
         request_context: RequestContext,
     ) -> Result<(), JSONRPCErrorError> {
-        let runner_access = request_context.idle_runner.clone();
         let ThreadStartParams {
             model,
             model_provider,
@@ -1391,10 +1384,6 @@ impl ThreadRequestProcessor {
         let runtime_workspace_roots = runtime_workspace_roots
             .map(native_runtime_workspace_roots)
             .transpose()?;
-        let cwd = runner_access
-            .as_ref()
-            .map(|access| access.binding.checkout_root.display().to_string())
-            .or(cwd);
         let environment_requests =
             resolve_turn_environment_requests(self.thread_manager.as_ref(), environments)?;
         let mut typesafe_overrides = self.build_thread_config_overrides(
@@ -1428,7 +1417,6 @@ impl ThreadRequestProcessor {
         let initial_config_warnings = Arc::clone(&self.initial_config_warnings);
         let outgoing = Arc::clone(&listener_task_context.outgoing);
         let error_request_id = request_id.clone();
-        let runner = runner_access.map(|access| (Arc::clone(&self.idle_runtime), access));
         let thread_start_task = async move {
             if let Err(error) = Self::thread_start_task(
                 listener_task_context,
@@ -1454,7 +1442,6 @@ impl ThreadRequestProcessor {
                 experimental_raw_events,
                 request_trace,
                 initial_config_warnings,
-                runner,
             )
             .await
             {
@@ -1538,10 +1525,6 @@ impl ThreadRequestProcessor {
         experimental_raw_events: bool,
         request_trace: Option<W3cTraceContext>,
         initial_config_warnings: Arc<Vec<ConfigWarningNotification>>,
-        runner: Option<(
-            Arc<crate::idle_runtime::IdleRuntime>,
-            codex_idle_runtime::GrantAccess,
-        )>,
     ) -> Result<(), JSONRPCErrorError> {
         let thread_start_started_at = std::time::Instant::now();
         let requested_cwd = typesafe_overrides.cwd.clone();
@@ -1701,20 +1684,6 @@ impl ThreadRequestProcessor {
         let thread_id = reserved_thread_id
             .unwrap_or_else(|| listener_task_context.thread_manager.reserve_thread_id());
         start_options.reserved_thread_id = Some(thread_id);
-        if let Some((runtime, access)) = runner {
-            start_options.environments = Some(environment_requests.clone());
-            start_options.thread_extension_init = thread_extension_init;
-            runtime
-                .prepare_runner(
-                    thread_id,
-                    Some(access),
-                    /*parent*/ None,
-                    &mut start_options,
-                    &listener_task_context.thread_manager,
-                )
-                .await?;
-            thread_extension_init = std::mem::take(&mut start_options.thread_extension_init);
-        }
         // Startup can prewarm the Responses socket before start_thread returns.
         // Register the creating client first so that handshake can request attestation.
         listener_task_context
@@ -1737,10 +1706,7 @@ impl ThreadRequestProcessor {
                 dynamic_tools,
                 metrics_service_name: service_name,
                 parent_trace: request_trace,
-                environments: start_options
-                    .environments
-                    .take()
-                    .or(Some(environment_requests)),
+                environments: Some(environment_requests),
                 thread_extension_init,
                 prevent_daybreak_program_propagation_enrollment:
                     daybreak_program_propagation_enrolled == Some(false),
@@ -4242,15 +4208,6 @@ impl ThreadRequestProcessor {
             }
             (thread_history, Some(stored_thread))
         };
-        if let InitialHistory::Resumed(resumed) = &thread_history
-            && self.idle_runtime.has_runner(resumed.conversation_id)?
-        {
-            crate::idle_runtime::runner_requests::validate(
-                "thread/resume",
-                &serde_json::to_value(params)
-                    .map_err(|_| invalid_request("Invalid runner resume"))?,
-            )?;
-        }
         if let InitialHistory::Resumed(resumed) = &thread_history {
             permit.check_id(resumed.conversation_id)?;
         }
@@ -4597,36 +4554,22 @@ impl ThreadRequestProcessor {
             }
         }
         let response_history = thread_history.clone();
-        let parent_trace = match target {
-            ThreadResumeTarget::Client(request_id) => self.request_trace_context(request_id).await,
-            ThreadResumeTarget::DaemonRecovery(_) => None,
-        };
-        let runner_id = match &thread_history {
-            InitialHistory::Resumed(resumed)
-                if self.idle_runtime.has_runner(resumed.conversation_id)? =>
-            {
-                Some(resumed.conversation_id)
-            }
-            _ => None,
-        };
-        let mut options = StartThreadOptions {
-            initial_history: thread_history,
-            parent_trace,
-            client_mcp_extensions,
-            ..StartThreadOptions::new(config)
-        };
-        if let Some(thread_id) = runner_id {
-            self.idle_runtime
-                .prepare_runner(
-                    thread_id,
-                    /*access*/ None,
-                    /*parent*/ None,
-                    &mut options,
-                    &self.thread_manager,
-                )
-                .await?;
-        }
-        match self.thread_manager.start_thread(options).await {
+
+        match self
+            .thread_manager
+            .start_thread(StartThreadOptions {
+                initial_history: thread_history,
+                parent_trace: match target {
+                    ThreadResumeTarget::Client(request_id) => {
+                        self.request_trace_context(request_id).await
+                    }
+                    ThreadResumeTarget::DaemonRecovery(_) => None,
+                },
+                client_mcp_extensions,
+                ..StartThreadOptions::new(config)
+            })
+            .await
+        {
             Ok(NewThread {
                 thread_id,
                 thread: codex_thread,
@@ -4968,13 +4911,6 @@ impl ThreadRequestProcessor {
         };
 
         if let Some((existing_thread_id, existing_thread, mut source_thread)) = running_thread {
-            if self.idle_runtime.has_runner(existing_thread_id)? {
-                crate::idle_runtime::runner_requests::validate(
-                    "thread/resume",
-                    &serde_json::to_value(params)
-                        .map_err(|_| invalid_request("Invalid runner resume"))?,
-                )?;
-            }
             thread_resume_account::check(
                 &self.config.features,
                 app_server_client_name.as_deref(),
@@ -5567,8 +5503,6 @@ impl ThreadRequestProcessor {
                 "`experimentalDisablePredictionMcp` requires `experimentalPredictionMode: true`",
             ));
         }
-        let runner_params =
-            serde_json::to_value(&params).map_err(|_| invalid_request("Invalid runner fork"))?;
         let has_config_overrides = params.model.is_some()
             || params.model_provider.is_some()
             || params.profile.is_some()
@@ -5759,9 +5693,6 @@ impl ThreadRequestProcessor {
             .await;
         }
         let source_thread_id = source_thread.thread_id;
-        if self.idle_runtime.has_runner(source_thread_id)? {
-            crate::idle_runtime::runner_requests::validate("thread/fork", &runner_params)?;
-        }
         let source_thread_name = source_thread
             .name
             .as_deref()
@@ -6038,7 +5969,7 @@ impl ThreadRequestProcessor {
             .await?
         };
 
-        let mut fork_options = StartThreadOptions {
+        let fork_options = StartThreadOptions {
             attached_thread: attach_to_source,
             thread_source,
             // Portable history omits session metadata, so retain its storage format explicitly.
@@ -6047,21 +5978,6 @@ impl ThreadRequestProcessor {
             reserved_thread_id,
             ..options
         };
-        if self.idle_runtime.has_runner(source_thread_id)? {
-            let id = fork_options
-                .reserved_thread_id
-                .unwrap_or_else(|| self.thread_manager.reserve_thread_id());
-            fork_options.reserved_thread_id = Some(id);
-            self.idle_runtime
-                .prepare_runner(
-                    id,
-                    /*access*/ None,
-                    Some(source_thread_id),
-                    &mut fork_options,
-                    &self.thread_manager,
-                )
-                .await?;
-        }
         let new_thread = if portable_history {
             self.thread_manager
                 .fork_thread_from_history(

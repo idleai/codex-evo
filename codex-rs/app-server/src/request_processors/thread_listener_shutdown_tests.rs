@@ -69,11 +69,6 @@ async fn test_processor(
         Arc::new(GoalService::new()),
         config_manager.clone(),
     );
-    let idle_runtime = Arc::new(crate::idle_runtime::IdleRuntime::new(
-        &config.codex_home,
-        "listener-shutdown-test".to_string(),
-        /*turn_start_admission*/ None,
-    ));
     let processor = ThreadRequestProcessor::new(
         auth,
         test.thread_manager.clone(),
@@ -93,7 +88,6 @@ async fn test_processor(
         /*turn_cost_worker*/ None,
         Vec::new(),
         Arc::new(SampleResponseRegistry::default()),
-        idle_runtime,
     );
     Ok((processor, outgoing_rx))
 }

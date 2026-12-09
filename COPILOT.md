@@ -2,10 +2,9 @@
 
 `idle/github-copilot-auth` layers direct GitHub Copilot authentication and
 service isolation onto the Idle fork. The current build is
-`0.172.0+copilot.4`, based on upstream stable `rust-v0.172.0`
-(`3d86e43b075adeba2193ec5c22ac92f55afd82e6`). It retains the Idle shared-session and
-runner features, the combined Copilot/local model picker, and native Unix
-clients connecting to Windows app servers.
+`0.172.0+copilot.5`, based on upstream stable `rust-v0.172.0`
+(`3d86e43b075adeba2193ec5c22ac92f55afd82e6`). It supports the combined Copilot/local
+model picker and native Unix clients connecting to Windows app servers.
 
 The idle profile picker, named/default subagent profiles, portable handoffs,
 provider catalogs, and Responses compatibility settings remain available. While
@@ -199,11 +198,6 @@ just test --locked --cargo-profile dev-small \
 
 Upstream tests that require successful OpenAI authentication or backend requests
 are intentionally incompatible with this distribution's disabled services.
-
-Sandboxed Idle runner cases require Bubblewrap on `PATH` and host support for
-user and network namespaces. Report host policy denials separately from passing
-tests. The protocol suite checks that generated exports include both the Idle
-and Copilot APIs.
 
 The Linux release workflow runs repository checks, the selected Rust and SDK
 suites, and package assembly before publishing checksummed CLI and app-server
