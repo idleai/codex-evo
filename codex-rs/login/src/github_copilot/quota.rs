@@ -54,14 +54,14 @@ struct Quota {
 #[derive(Deserialize)]
 #[serde(untagged)]
 enum Amount {
-    Number(f64),
+    Number(serde_json::Number),
     Text(String),
 }
 
 impl Amount {
     fn value(&self) -> Option<f64> {
         let value = match self {
-            Self::Number(value) => *value,
+            Self::Number(value) => value.as_f64()?,
             Self::Text(text) => text.parse().ok()?,
         };
         (value.is_finite() && value >= 0.0).then_some(value)
@@ -71,6 +71,9 @@ impl Amount {
 impl Quota {
     fn included_amounts(&self) -> Option<(f64, f64)> {
         let limit = self.entitlement.as_ref()?.value()?;
+        if let Some(used) = self.credits_used.as_ref().and_then(Amount::value) {
+            return Some((used, limit));
+        }
         let remaining = self.quota_remaining.as_ref()?.value()?;
         Some(((limit - remaining).max(0.0), limit))
     }
@@ -238,6 +241,38 @@ mod tests {
             .into_snapshot()
     }
 
+    #[test]
+    fn fractional_credit_amounts_decode_from_github_json() {
+        let payload = r#"{
+            "token_based_billing": true,
+            "quota_reset_date": "2027-01-01",
+            "quota_snapshots": {"premium_interactions": {
+                "entitlement": 1000, "quota_remaining": 961.25
+            }}
+        }"#;
+        let quota = serde_json::from_str::<EntitlementQuota>(payload)
+            .expect("GitHub can return fractional JSON numbers for credits")
+            .into_snapshot();
+        assert_eq!(quota.primary.unwrap().used_percent, 3.875);
+        assert_eq!(quota.individual_limit.unwrap().used, "38.75");
+    }
+
+    #[test]
+    fn reported_credit_usage_takes_precedence_over_rounded_remaining() {
+        let quota = snapshot(json!({
+            "token_based_billing": true,
+            "quota_reset_date": "2027-01-01",
+            "quota_snapshots": {"premium_interactions": {
+                "entitlement": 1000, "quota_remaining": 960.0,
+                "percent_remaining": 96.0, "credits_used": 39.75
+            }}
+        }));
+        assert_eq!(quota.primary.unwrap().used_percent, 4.0);
+        let amount = quota.individual_limit.unwrap();
+        assert_eq!(amount.used, "39.75");
+        assert_eq!(amount.limit, "1000");
+    }
+
     #[tokio::test]
     async fn reads_github_entitlement_without_codex_headers() {
         let server = MockServer::start().await;
@@ -252,8 +287,8 @@ mod tests {
                 "quota_reset_date_utc": "2026-03-01T00:00:00Z",
                 "token_based_billing": true,
                 "quota_snapshots": {"premium_interactions": {
-                    "unlimited": false, "percent_remaining": 92.5,
-                    "quota_reset_at": 1800000000, "entitlement": "1000", "quota_remaining": 925,
+                    "unlimited": false, "percent_remaining": 92.625,
+                    "quota_reset_at": 1800000000, "entitlement": "1000", "quota_remaining": 926.25,
                     "overage_permitted": true, "overage_count": "40.5", "overage_entitlement": 200
                 }}
             })))
@@ -275,7 +310,7 @@ mod tests {
         assert_eq!(
             quota.primary,
             Some(RateLimitWindow {
-                used_percent: 7.5,
+                used_percent: 7.375,
                 window_minutes: None,
                 resets_at: Some(1800000000)
             })

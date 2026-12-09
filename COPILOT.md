@@ -22,16 +22,17 @@ Build the CLI from this checkout, then use a separate Codex home:
 cd codex-rs
 cargo build --bin codex
 export CODEX_HOME="$HOME/.codex-copilot"
-./target/debug/codex login github-copilot
+./target/debug/codex login github-copilot --client-id "${GITHUB_COPILOT_CLIENT_ID:?Set your authorized OAuth app ID}"
 ./target/debug/codex login status
 ./target/debug/codex
 ```
 
 The sign-in flow uses GitHub device authorization, checks Copilot entitlement,
-and discovers the account's enabled OpenAI Responses-compatible models. Use
-`--client-id` or `GITHUB_COPILOT_CLIENT_ID` to override the public OAuth application
-identifier. App-server clients can use `account/login/start` with
-`{"type":"githubCopilot"}`.
+and discovers the account's enabled OpenAI Responses-compatible models. Use an
+OAuth application you control or have permission to use. Supply the ID with
+`--client-id` or `GITHUB_COPILOT_CLIENT_ID`; app-server clients can pass
+`clientId` to `account/login/start` with `type: "githubCopilot"`. If no ID is
+provided, this build falls back to the public ID also used by LiteLLM.
 
 The isolated Copilot build stamps its version into both the Cargo workspace and
 lockfile so `--version` and `/status` identify the installed build. Its version is
