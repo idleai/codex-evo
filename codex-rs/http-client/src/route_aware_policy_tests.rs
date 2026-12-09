@@ -31,7 +31,7 @@ async fn copilot_distribution_blocks_openai_before_route_resolution() {
 async fn copilot_distribution_blocks_openai_redirects_in_direct_and_routed_clients() {
     for routed in [false, true] {
         let (address, server) = super::tests::spawn_response_server(vec![
-            "HTTP/1.1 307 Temporary Redirect\r\nLocation: http://api.openai.com/v1/responses\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".into(),
+            "HTTP/1.1 307 Temporary Redirect\r\nLocation: http://api.openai-staging.com/v1/responses\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".into(),
         ]);
         let url = format!("http://{address}/start");
         let client = if routed {

@@ -21,6 +21,22 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
+pub(crate) fn collector_endpoint(endpoint: &str) -> Result<String, Box<dyn Error>> {
+    let url = reqwest::Url::parse(endpoint)?;
+    if !matches!(url.scheme(), "http" | "https")
+        || !url.has_host()
+        || !url.username().is_empty()
+        || url.password().is_some()
+        || url.fragment().is_some()
+    {
+        return Err(config_error(
+            "OTLP collector requires an HTTP(S) URL without userinfo or a fragment",
+        ));
+    }
+    codex_http_client::ensure_service_url_allowed(&url)?;
+    Ok(url.into())
+}
+
 pub(crate) fn build_header_map(headers: &std::collections::HashMap<String, String>) -> HeaderMap {
     let mut header_map = HeaderMap::new();
     for (key, value) in headers {
@@ -106,12 +122,7 @@ fn build_http_client_inner(
 ) -> Result<reqwest::blocking::Client, Box<dyn Error>> {
     let mut builder = reqwest::blocking::Client::builder()
         .timeout(resolve_otlp_timeout(timeout_var))
-        .redirect(reqwest::redirect::Policy::custom(|attempt| {
-            if let Err(error) = codex_http_client::ensure_service_url_allowed(attempt.url()) {
-                return attempt.error(error);
-            }
-            reqwest::redirect::Policy::default().redirect(attempt)
-        }));
+        .redirect(reqwest::redirect::Policy::none());
 
     if let Some(path) = tls.ca_certificate.as_ref() {
         let (pem, location) = read_bytes(path)?;
@@ -198,11 +209,9 @@ pub(crate) fn build_async_http_client(
         }
     }
 
-    let mut builder = codex_http_client::HttpClientBuilder::new().without_request_logging();
-    if headers_helper.is_some() {
-        // Custom credential headers must never follow a collector redirect.
-        builder = builder.without_redirects();
-    }
+    let builder = codex_http_client::HttpClientBuilder::new()
+        .without_request_logging()
+        .without_redirects();
     Ok(crate::network_policy::RuntimeHttpClient {
         client: builder.build_with_tls(factory, codex_http_client::ClientRouteClass::Other, config),
         timeout: resolve_otlp_timeout(timeout_var),
@@ -260,6 +269,24 @@ mod tests {
     use tokio::runtime::Builder;
 
     #[test]
+    fn copilot_distribution_validates_the_collector_url_passed_to_the_sdk() {
+        assert_eq!(
+            collector_endpoint("HTTPS://Collector.Example:443/v1/traces").unwrap(),
+            "https://collector.example/v1/traces"
+        );
+        for endpoint in [
+            "",
+            "/v1/logs",
+            "file:///v1/metrics",
+            "https://user@collector.example",
+            "https://collector.example/#ignored",
+            "https://API.openai-staging.com.:443/",
+        ] {
+            assert!(collector_endpoint(endpoint).is_err(), "{endpoint}");
+        }
+    }
+
+    #[test]
     fn current_tokio_runtime_is_multi_thread_detects_runtime_flavor() {
         assert!(!current_tokio_runtime_is_multi_thread());
 
@@ -303,6 +330,54 @@ mod tests {
 
         build_http_client(&tls, OTEL_EXPORTER_OTLP_TIMEOUT)
             .expect("blocking HTTP client should accept PEM client identity");
+    }
+
+    #[tokio::test]
+    async fn copilot_distribution_otlp_http_transports_do_not_follow_redirects() {
+        use tokio::io::AsyncBufReadExt;
+        use tokio::io::AsyncWriteExt;
+        use tokio::io::BufReader;
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let endpoint = format!("http://{}/collector", listener.local_addr().unwrap());
+        let server = tokio::spawn(async move {
+            for _ in 0..2 {
+                let (mut stream, _) = listener.accept().await.unwrap();
+                let mut lines = BufReader::new(&mut stream).lines();
+                assert_eq!(
+                    lines.next_line().await.unwrap().as_deref(),
+                    Some("POST /collector HTTP/1.1")
+                );
+                while lines
+                    .next_line()
+                    .await
+                    .unwrap()
+                    .is_some_and(|line| !line.is_empty())
+                {}
+                stream.write_all(b"HTTP/1.1 307 Temporary Redirect\r\nLocation: /unconfigured\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").await.unwrap();
+            }
+        });
+        let blocking_endpoint = endpoint.clone();
+        let status = tokio::task::spawn_blocking(move || {
+            build_http_client(&OtelTlsConfig::default(), OTEL_EXPORTER_OTLP_TIMEOUT)
+                .unwrap()
+                .post(blocking_endpoint)
+                .send()
+                .unwrap()
+                .status()
+        })
+        .await
+        .unwrap();
+        assert_eq!(status, http::StatusCode::TEMPORARY_REDIRECT);
+        let client = build_async_http_client(
+            &HttpClientFactory::new(OutboundProxyPolicy::ReqwestDefault),
+            None,
+            OTEL_EXPORTER_OTLP_TIMEOUT,
+            None,
+        )
+        .unwrap();
+        let response = client.client.post(endpoint).send().await.unwrap();
+        assert_eq!(response.status(), http::StatusCode::TEMPORARY_REDIRECT);
+        server.await.unwrap();
     }
 
     #[tokio::test]

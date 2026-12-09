@@ -121,7 +121,7 @@
       "description": "Analytics settings loaded from config.toml. Fields are optional so we can apply defaults.",
       "properties": {
         "enabled": {
-          "description": "When `false`, disables OpenAI analytics across Codex product surfaces in this profile. Custom OTLP metrics exporters remain enabled; set `otel.metrics_exporter = \"none\"` to disable them.",
+          "description": "Opt in to local product analytics capture in debug builds. Defaults to `false`. Does not enable or disable explicitly configured OTLP exporters.",
           "type": "boolean"
         }
       },
@@ -4113,7 +4113,7 @@
               "$ref": "#/definitions/OtelExporterKind"
             }
           ],
-          "description": "Metrics exporter. Defaults to `statsig`, which follows `analytics.enabled`. Custom OTLP exporters are independent of `analytics.enabled`; `none` disables metrics export."
+          "description": "Metrics exporter. Defaults to `none`. Explicit OTLP exporters are independent of `analytics.enabled`."
         },
         "span_attributes": {
           "additionalProperties": {
@@ -8043,7 +8043,7 @@
           "$ref": "#/definitions/AnalyticsConfigToml"
         }
       ],
-      "description": "When `enabled` is `false`, disables OpenAI analytics across Codex product surfaces on this machine. Custom OTLP metrics exporters are controlled by `otel.metrics_exporter`. When unset, the default depends on the client."
+      "description": "Local product analytics capture is off unless explicitly enabled. OTLP exporters are independent."
     },
     "approval_policy": {
       "allOf": [
@@ -8937,7 +8937,7 @@
           "$ref": "#/definitions/FeedbackConfigToml"
         }
       ],
-      "description": "When `false`, disables feedback collection across Codex product surfaces. Defaults to `true`."
+      "description": "When `false`, disables feedback collection across Codex product surfaces. Defaults to `false`."
     },
     "file_opener": {
       "allOf": [

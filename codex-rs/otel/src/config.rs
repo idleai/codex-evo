@@ -94,9 +94,7 @@ pub struct OtelTlsConfig {
 #[derive(Clone, Debug)]
 pub enum OtelExporter {
     None,
-    /// Statsig metrics ingestion exporter using Codex-internal defaults.
-    ///
-    /// This is intended for metrics only.
+    /// Legacy configuration value; never exports in this distribution.
     Statsig,
     OtlpGrpc {
         endpoint: String,
@@ -109,6 +107,15 @@ pub enum OtelExporter {
         protocol: OtelHttpProtocol,
         tls: Option<OtelTlsConfig>,
     },
+}
+
+impl OtelExporter {
+    pub(crate) fn endpoint(&self) -> Option<&str> {
+        match self {
+            Self::OtlpGrpc { endpoint, .. } | Self::OtlpHttp { endpoint, .. } => Some(endpoint),
+            Self::None | Self::Statsig => None,
+        }
+    }
 }
 
 #[cfg(test)]

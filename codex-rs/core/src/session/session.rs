@@ -1728,7 +1728,7 @@ impl Session {
                 });
             }
 
-            let analytics_events_client = if config.analytics_enabled == Some(false) {
+            let analytics_events_client = if config.analytics_enabled != Some(true) {
                 if let Some(client) = &analytics_events_client {
                     client.update_thread_product_sku(thread_id, ThreadProductUpdate::Clear);
                 }

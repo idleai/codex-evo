@@ -166,7 +166,6 @@ async fn pending_mcp_action_uses_the_configured_reviewer(case: ReviewCase) -> Re
                   "_codex_apps": {"resource_uri": "/connector_openai_browser/browser-link/js", "contains_mcp_source": true}}
     });
     AppsTestServer::mount_with_tools(&server, Arc::new(Mutex::new(vec![tool]))).await?;
-    mount_analytics_capture(&server, home.path()).await?;
     let mut model = model_info_from_slug("mock-model");
     model.node_repl_auto_review_required = true;
     model.auto_review_model_override = Some(model.slug.clone());
@@ -207,6 +206,7 @@ async fn pending_mcp_action_uses_the_configured_reviewer(case: ReviewCase) -> Re
             .with_extra_config("[feedback]\nenabled = true");
     }
     config.write(home.path())?;
+    mount_analytics_capture(&server, home.path()).await?;
     let mut app = TestAppServer::builder()
         .with_codex_home(home.path())
         .with_env_overrides(&[("OPENAI_API_KEY", None)])

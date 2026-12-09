@@ -151,9 +151,9 @@ async fn capture_requests(
 async fn product_streams_send_concurrently_and_preserve_event_order() {
     // Withhold every response until all 16 requests arrive: serial delivery would time out.
     let (destination, server, _, _) = capture_requests(/*count*/ 16, Responses::Together).await;
-    let manager = AuthManager::from_auth_for_testing(
-        codex_login::CodexAuth::create_dummy_chatgpt_auth_for_testing(),
-    );
+    let manager = AuthManager::from_auth_for_testing(codex_login::CodexAuth::from_github_copilot(
+        crate::tests::copilot_credentials("test", "token"),
+    ));
     let mut products = ThreadProducts::default();
     for index in 0..16 {
         products.register(format!("thread-{index}"), Some(format!("product-{index}")));
@@ -209,9 +209,10 @@ async fn buffered_tool_events_preserve_attribution_or_drop_it_on_queue_overflow(
             },
         )
         .await;
-        let manager = AuthManager::from_auth_for_testing(
-            codex_login::CodexAuth::create_dummy_chatgpt_auth_for_testing(),
-        );
+        let manager =
+            AuthManager::from_auth_for_testing(codex_login::CodexAuth::from_github_copilot(
+                crate::tests::copilot_credentials("test", "token"),
+            ));
         let client = AnalyticsEventsClient {
             queue: Some(AnalyticsEventsQueue::new(
                 manager,

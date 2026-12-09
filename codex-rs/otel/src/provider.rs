@@ -1,7 +1,6 @@
 use crate::config::OtelExporter;
 use crate::config::OtelHttpProtocol;
 use crate::config::OtelSettings;
-use crate::config::StatsigMetricsSettings;
 use crate::headers_helper::HeadersHelper;
 use crate::metrics::MetricsClient;
 use crate::metrics::MetricsConfig;
@@ -200,10 +199,9 @@ impl OtelProvider {
     }
 
     pub fn try_new(settings: &OtelSettings) -> Result<Option<Self>, Box<dyn Error>> {
-        let log_enabled = !matches!(settings.exporter, OtelExporter::None);
-        let trace_enabled = !matches!(settings.trace_exporter, OtelExporter::None);
-        let metric_exporter = crate::config::resolve_exporter(&settings.metrics_exporter);
-        let metrics_enabled = !matches!(metric_exporter, OtelExporter::None);
+        let log_enabled = settings.exporter.endpoint().is_some();
+        let trace_enabled = settings.trace_exporter.endpoint().is_some();
+        let metrics_enabled = settings.metrics_exporter.endpoint().is_some();
 
         if !log_enabled && !trace_enabled && !metrics_enabled {
             // Tracestate propagation is process-global; clear it when these
@@ -213,6 +211,17 @@ impl OtelProvider {
             install_global_tracer_provider(/*tracer_provider*/ None);
             debug!("No OTEL exporter enabled in settings.");
             return Ok(None);
+        }
+
+        for endpoint in [
+            &settings.exporter,
+            &settings.trace_exporter,
+            &settings.metrics_exporter,
+        ]
+        .into_iter()
+        .filter_map(OtelExporter::endpoint)
+        {
+            crate::otlp::collector_endpoint(endpoint)?;
         }
 
         // Provider setup installs process-global OTEL state that cannot be
@@ -251,7 +260,7 @@ impl OtelProvider {
             })
             .transpose()?;
 
-        let metrics = if matches!(metric_exporter, OtelExporter::None) {
+        let metrics = if !metrics_enabled {
             None
         } else {
             let mut config = MetricsConfig::otlp(
@@ -314,11 +323,6 @@ impl OtelProvider {
         install_global_tracer_provider(provider.tracer_provider.clone());
         if let Some(metrics) = provider.metrics.as_mut() {
             *metrics = crate::metrics::install_global(metrics.clone());
-            if matches!(settings.metrics_exporter, OtelExporter::Statsig) {
-                crate::metrics::install_global_statsig_settings(StatsigMetricsSettings {
-                    environment: settings.environment.clone(),
-                });
-            }
         } else {
             crate::metrics::buffered::GLOBAL.disable();
         }
@@ -508,7 +512,7 @@ fn build_logger(
             headers,
             tls,
         } => {
-            codex_http_client::ensure_service_url_allowed(&reqwest::Url::parse(&endpoint)?)?;
+            let endpoint = crate::otlp::collector_endpoint(&endpoint)?;
             debug!("Using OTLP Grpc exporter: {endpoint}");
 
             let header_map = crate::otlp::build_header_map(&headers);
@@ -540,7 +544,7 @@ fn build_logger(
             protocol,
             tls,
         } => {
-            codex_http_client::ensure_service_url_allowed(&reqwest::Url::parse(&endpoint)?)?;
+            let endpoint = crate::otlp::collector_endpoint(&endpoint)?;
             debug!("Using OTLP Http exporter: {endpoint}");
 
             let protocol = match protocol {
@@ -598,7 +602,7 @@ fn build_tracer_provider(
             headers,
             tls,
         } => {
-            codex_http_client::ensure_service_url_allowed(&reqwest::Url::parse(&endpoint)?)?;
+            let endpoint = crate::otlp::collector_endpoint(&endpoint)?;
             debug!("Using OTLP Grpc exporter for traces: {endpoint}");
 
             let header_map = crate::otlp::build_header_map(&headers);
@@ -625,7 +629,7 @@ fn build_tracer_provider(
             protocol,
             tls,
         } => {
-            codex_http_client::ensure_service_url_allowed(&reqwest::Url::parse(&endpoint)?)?;
+            let endpoint = crate::otlp::collector_endpoint(&endpoint)?;
             debug!("Using OTLP Http exporter for traces: {endpoint}");
 
             if crate::otlp::current_tokio_runtime_is_multi_thread() {
@@ -732,22 +736,50 @@ mod tests {
     use std::path::PathBuf;
 
     #[test]
+    fn copilot_distribution_statsig_never_installs_a_provider() {
+        let settings = OtelSettings {
+            exporter: OtelExporter::Statsig,
+            trace_exporter: OtelExporter::Statsig,
+            metrics_exporter: OtelExporter::Statsig,
+            ..test_otel_settings()
+        };
+        assert!(OtelProvider::try_new(&settings).unwrap().is_none());
+    }
+
+    #[test]
     fn copilot_distribution_rejects_explicit_openai_log_and_trace_exporters() {
         let resource = Resource::builder_empty().build();
         let factory = HttpClientFactory::new(OutboundProxyPolicy::ReqwestDefault);
         for exporter in [
             OtelExporter::OtlpGrpc {
-                endpoint: "https://ab.chatgpt.com:4317".into(),
+                endpoint: "https://API.openai-staging.com.:4317".into(),
                 headers: HashMap::new(),
                 tls: None,
             },
             OtelExporter::OtlpHttp {
-                endpoint: "https://api.openai.com/v1/logs".into(),
+                endpoint: "https://o33249.ingest.us.sentry.io/v1/logs".into(),
                 headers: HashMap::new(),
                 protocol: crate::config::OtelHttpProtocol::Binary,
                 tls: None,
             },
         ] {
+            let settings = OtelSettings {
+                exporter: OtelExporter::OtlpHttp {
+                    endpoint: "http://127.0.0.1:4318/v1/logs".into(),
+                    headers: HashMap::new(),
+                    protocol: OtelHttpProtocol::Json,
+                    tls: None,
+                },
+                metrics_exporter: exporter.clone(),
+                ..test_otel_settings()
+            };
+            assert!(matches!(
+                OtelProvider::try_new(&settings)
+                    .err()
+                    .as_deref()
+                    .and_then(|err| err.downcast_ref()),
+                Some(codex_http_client::NetworkPolicyDenied::Destination)
+            ));
             assert!(build_logger(&resource, &exporter, &factory, None).is_err());
             assert!(
                 build_tracer_provider(&resource, &exporter, HashMap::new(), &factory, None)
@@ -848,10 +880,7 @@ mod tests {
                 env!("CARGO_PKG_VERSION"),
                 InMemoryMetricExporter::default(),
             ))?);
-        crate::metrics::install_global_statsig_settings(StatsigMetricsSettings {
-            environment: "test".to_string(),
-        });
-        assert!(crate::metrics::global_statsig_settings().is_some());
+        assert!(crate::global_statsig_metrics_settings().is_none());
         let controller = codex_http_client::NetworkPolicyController::default();
         let policy = controller.policy();
         controller.publish(
@@ -873,7 +902,7 @@ mod tests {
                     .with_network_policy(policy),
             ),
         )?);
-        assert!(crate::metrics::global_statsig_settings().is_none());
+        assert!(crate::global_statsig_metrics_settings().is_none());
         cached.counter("codex.after_transition", /*inc*/ 1, &[])?;
         initial.shutdown()?;
         replacement.shutdown()?;

@@ -558,13 +558,11 @@ pub struct ConfigToml {
     /// Legacy fallback for `tui.disable_paste_burst`. Prefer the setting under `[tui]`.
     pub disable_paste_burst: Option<bool>,
 
-    /// When `enabled` is `false`, disables OpenAI analytics across Codex product surfaces on this machine.
-    /// Custom OTLP metrics exporters are controlled by `otel.metrics_exporter`.
-    /// When unset, the default depends on the client.
+    /// Local product analytics capture is off unless explicitly enabled. OTLP exporters are independent.
     pub analytics: Option<AnalyticsConfigToml>,
 
     /// When `false`, disables feedback collection across Codex product surfaces.
-    /// Defaults to `true`.
+    /// Defaults to `false`.
     pub feedback: Option<FeedbackConfigToml>,
 
     /// Settings for app-specific controls.

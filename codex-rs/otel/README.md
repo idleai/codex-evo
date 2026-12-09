@@ -8,6 +8,10 @@
 - Low-level metrics APIs via `codex_otel::metrics`.
 - Trace-context helpers via `codex_otel::trace_context` and crate-root re-exports.
 
+No signals are exported by default in the Copilot distribution. Only explicitly
+configured OTLP collectors are supported. OpenAI service destinations are
+blocked before exporter setup; HTTP exporters do not follow redirects.
+
 ## Tracing and logs
 
 Create an OTEL provider from `OtelSettings`. The provider also configures

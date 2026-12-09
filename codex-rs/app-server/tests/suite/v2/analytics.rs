@@ -256,7 +256,6 @@ async fn guardian_review_turns_and_tools_reach_analytics() -> Result<()> {
     const READ_TIMEOUT: Duration = Duration::from_secs(60);
     let server = responses::start_mock_server().await;
     let codex_home = TempDir::new()?;
-    mount_analytics_capture(&server, codex_home.path()).await?;
     let catalog_path = codex_home.path().join("guardian-models.json");
     std::fs::write(
         &catalog_path,
@@ -272,6 +271,7 @@ async fn guardian_review_turns_and_tools_reach_analytics() -> Result<()> {
         .enable_feature(Feature::GuardianApproval)
         .disable_feature(Feature::Apps)
         .write(codex_home.path())?;
+    mount_analytics_capture(&server, codex_home.path()).await?;
     let parent_tool = |id: &str| {
         responses::sse_response(responses::sse(vec![
             responses::ev_response_created(id),
@@ -655,6 +655,31 @@ async fn multi_agent_v2_tools_emit_collaborator_analytics() -> Result<()> {
 }
 
 #[tokio::test]
+async fn copilot_distribution_capture_file_requires_explicit_consent() -> Result<()> {
+    for consent in [None, Some(false), Some(true)] {
+        let home = TempDir::new()?;
+        if let Some(enabled) = consent {
+            std::fs::write(
+                home.path().join("config.toml"),
+                format!("analytics.enabled = {enabled}\n"),
+            )?;
+        }
+        let capture = home.path().join("capture.jsonl");
+        let _server = TestAppServer::builder()
+            .with_codex_home(home.path())
+            .without_managed_config()
+            .with_env_overrides(&[("CODEX_ANALYTICS_EVENTS_CAPTURE_FILE", capture.to_str())])
+            .build_initialized()
+            .await?;
+        assert_eq!(
+            capture.exists(),
+            cfg!(debug_assertions) && consent == Some(true)
+        );
+    }
+    Ok(())
+}
+
+#[tokio::test]
 async fn metrics_exporters_respect_analytics_preferences() -> Result<()> {
     let codex_home = TempDir::new()?;
     let mut config = ConfigBuilder::default()
@@ -680,15 +705,10 @@ async fn metrics_exporters_respect_analytics_preferences() -> Result<()> {
         for analytics_enabled in [None, Some(false), Some(true)] {
             config.analytics_enabled = analytics_enabled;
             for default_analytics_enabled in [false, true] {
-                let expected_metrics = match config.otel.metrics_exporter {
-                    OtelExporterKind::None => false,
-                    // The built-in exporter is disabled in debug builds even with consent.
-                    OtelExporterKind::Statsig => {
-                        !cfg!(debug_assertions)
-                            && analytics_enabled.unwrap_or(default_analytics_enabled)
-                    }
-                    OtelExporterKind::OtlpHttp { .. } | OtelExporterKind::OtlpGrpc { .. } => true,
-                };
+                let expected_metrics = matches!(
+                    config.otel.metrics_exporter,
+                    OtelExporterKind::OtlpHttp { .. } | OtelExporterKind::OtlpGrpc { .. }
+                );
                 let provider = codex_core::otel_init::build_provider(
                     &config,
                     SERVICE_VERSION,
@@ -726,6 +746,16 @@ async fn metrics_exporters_respect_analytics_preferences() -> Result<()> {
 }
 
 pub(crate) async fn mount_analytics_capture(server: &MockServer, codex_home: &Path) -> Result<()> {
+    let config_path = codex_home.join("config.toml");
+    let mut config = std::fs::read_to_string(&config_path)?.parse::<toml_edit::DocumentMut>()?;
+    if config
+        .get("analytics")
+        .and_then(|table| table.get("enabled"))
+        .is_none()
+    {
+        config["analytics"]["enabled"] = toml_edit::value(true);
+        std::fs::write(config_path, config.to_string())?;
+    }
     Mock::given(method("POST"))
         .and(path("/codex/analytics-events/events"))
         .respond_with(ResponseTemplate::new(200))

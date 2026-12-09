@@ -19,11 +19,6 @@ use opentelemetry::metrics::Gauge;
 use opentelemetry::metrics::Histogram;
 use opentelemetry::metrics::Meter;
 use opentelemetry::metrics::MeterProvider as _;
-use opentelemetry_otlp::Compression;
-use opentelemetry_otlp::OTEL_EXPORTER_OTLP_COMPRESSION;
-use opentelemetry_otlp::OTEL_EXPORTER_OTLP_HEADERS;
-use opentelemetry_otlp::OTEL_EXPORTER_OTLP_METRICS_COMPRESSION;
-use opentelemetry_otlp::OTEL_EXPORTER_OTLP_METRICS_HEADERS;
 use opentelemetry_otlp::OTEL_EXPORTER_OTLP_METRICS_TIMEOUT;
 use opentelemetry_otlp::Protocol;
 use opentelemetry_otlp::WithExportConfig;
@@ -127,7 +122,6 @@ impl MetricReader for SharedManualReader {
 
 #[derive(Debug)]
 pub(super) struct MetricsClientInner {
-    pub(super) network_policy: codex_http_client::NetworkPolicy,
     meter_provider: SdkMeterProvider,
     meter: Meter,
     counters: Mutex<HashMap<InstrumentKey, Counter<u64>>>,
@@ -405,7 +399,6 @@ impl MetricsClient {
                         temporality,
                         &http_client_factory,
                         headers_helper,
-                        /*compression*/ None,
                     )?,
                     policy: http_client_factory.network_policy().clone(),
                 };
@@ -415,7 +408,6 @@ impl MetricsClient {
 
         Ok(Self {
             inner: Arc::new(MetricsClientInner {
-                network_policy: http_client_factory.network_policy().clone(),
                 meter_provider,
                 meter,
                 counters: Mutex::new(HashMap::new()),
@@ -667,41 +659,18 @@ fn build_otlp_metric_exporter(
     temporality: Temporality,
     factory: &codex_http_client::HttpClientFactory,
     headers_helper: Option<Arc<HeadersHelper>>,
-    compression: Option<Compression>,
 ) -> Result<opentelemetry_otlp::MetricExporter> {
     match exporter {
-        OtelExporter::None => Err(MetricsError::ExporterDisabled),
-        OtelExporter::Statsig => {
-            // Leave explicit OTLP overrides to the SDK.
-            let compression = [
-                OTEL_EXPORTER_OTLP_METRICS_COMPRESSION,
-                OTEL_EXPORTER_OTLP_COMPRESSION,
-                OTEL_EXPORTER_OTLP_METRICS_HEADERS,
-                OTEL_EXPORTER_OTLP_HEADERS,
-            ]
-            .into_iter()
-            .all(|key| std::env::var_os(key).is_none())
-            .then_some(Compression::Zstd);
-            build_otlp_metric_exporter(
-                crate::config::resolve_exporter(&OtelExporter::Statsig),
-                temporality,
-                factory,
-                /*headers_helper*/ None,
-                compression,
-            )
-        }
+        OtelExporter::None | OtelExporter::Statsig => Err(MetricsError::ExporterDisabled),
         OtelExporter::OtlpGrpc {
             endpoint,
             headers,
             tls,
         } => {
-            codex_http_client::ensure_service_url_allowed(
-                &reqwest::Url::parse(&endpoint).map_err(|error| MetricsError::InvalidConfig {
+            let endpoint = crate::otlp::collector_endpoint(&endpoint).map_err(|error| {
+                MetricsError::InvalidConfig {
                     message: error.to_string(),
-                })?,
-            )
-            .map_err(|error| MetricsError::InvalidConfig {
-                message: error.to_string(),
+                }
             })?;
             debug!("Using OTLP Grpc exporter for metrics: {endpoint}");
 
@@ -734,13 +703,10 @@ fn build_otlp_metric_exporter(
             protocol,
             tls,
         } => {
-            codex_http_client::ensure_service_url_allowed(
-                &reqwest::Url::parse(&endpoint).map_err(|error| MetricsError::InvalidConfig {
+            let endpoint = crate::otlp::collector_endpoint(&endpoint).map_err(|error| {
+                MetricsError::InvalidConfig {
                     message: error.to_string(),
-                })?,
-            )
-            .map_err(|error| MetricsError::InvalidConfig {
-                message: error.to_string(),
+                }
             })?;
             debug!("Using OTLP Http exporter for metrics: {endpoint}");
 
@@ -755,10 +721,6 @@ fn build_otlp_metric_exporter(
                 .with_temporality(temporality)
                 .with_protocol(protocol)
                 .with_headers(headers);
-
-            if let Some(compression) = compression {
-                exporter_builder = exporter_builder.with_compression(compression);
-            }
 
             if headers_helper.is_some() || factory.network_policy().is_managed() {
                 let client = crate::otlp::build_async_http_client(

@@ -4,6 +4,7 @@
 //! of account state, workspace requirements, and user configuration.
 
 use crate::NetworkPolicyDenied;
+use crate::openai_endpoints::is_openai_service_host;
 use url::Url;
 
 pub const OPENAI_SERVICES_ENABLED: bool = false;
@@ -17,21 +18,7 @@ pub fn ensure_openai_services_enabled() -> std::io::Result<()> {
 }
 
 pub fn ensure_service_url_allowed(url: &Url) -> Result<(), NetworkPolicyDenied> {
-    let Some(host) = url.host_str() else {
-        return Ok(());
-    };
-    let host = host.trim_end_matches('.').to_ascii_lowercase();
-    if [
-        "openai.com",
-        "openai.org",
-        "chatgpt.com",
-        "chatgpt-staging.com",
-        "oaistatic.com",
-        "oaiusercontent.com",
-    ]
-    .iter()
-    .any(|domain| host == *domain || host.ends_with(&format!(".{domain}")))
-    {
+    if url.host_str().is_some_and(is_openai_service_host) {
         return Err(NetworkPolicyDenied::Destination);
     }
     Ok(())
@@ -54,6 +41,12 @@ mod tests {
                 "https://api.openai.com/v1/responses",
                 "https://auth.openai.com/oauth/token",
                 "https://auth.api.openai.org/oauth/token",
+                "https://openai-staging.com",
+                "http://API.OpenAI-Staging.Com.:4318/v1/metrics",
+                "wss://regional.api.openai-staging.com/ws",
+                "https://ab.chatgpt.com/v1/metrics",
+                "https://o33249.ingest.us.sentry.io/",
+                "https://o33249.ingest.sentry.io/",
                 "wss://gov.chatgpt.com/backend-api/codex/responses",
                 "http://CHATGPT.COM./backend-api",
                 "https://chatgpt-staging.com/remote/control",
@@ -81,6 +74,10 @@ mod tests {
             "http://[::1]:8000/v1/models",
             "http://localhost:8000/v1/responses",
             "https://api.openai.com.example.org/v1",
+            "https://notopenai-staging.com",
+            "https://openai-staging.com.example.org",
+            "https://o999.ingest.us.sentry.io/",
+            "https://o33249.ingest.us.sentry.io.example.org/",
         ] {
             assert!(
                 NetworkPolicy::unmanaged()

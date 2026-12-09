@@ -2,7 +2,7 @@
 
 `idle/github-copilot-auth` layers direct GitHub Copilot authentication and
 service isolation onto the Idle fork. The current build is
-`0.172.0+copilot.5`, based on upstream stable `rust-v0.172.0`
+`0.172.0+copilot.6`, based on upstream stable `rust-v0.172.0`
 (`3d86e43b075adeba2193ec5c22ac92f55afd82e6`). It supports the combined Copilot/local
 model picker and native Unix clients connecting to Windows app servers.
 
@@ -164,11 +164,15 @@ server validates workspace and permission paths before execution.
   pet asset downloads are disabled. Cached and locally supplied pet assets remain
   usable. Upgrade this distribution with a verified local package; daemon
   `update --from-cli` remains available.
-- Local logs and explicitly configured OTLP exporters remain available. Debug
-  builds retain local analytics capture, without account credentials; HTTP
-  capture accepts literal loopback addresses and rejects redirects. Release
-  builds disable that capture path. Explicit telemetry exporters also reject
-  direct OpenAI destinations and redirects to them.
+- No telemetry is exported by default. To export logs, traces, or metrics, set
+  the corresponding exporter under `[otel]` to your own OTLP collector.
+  OpenAI service domains and the OpenAI Sentry ingestion host are blocked;
+  OTLP HTTP never follows redirects. Local diagnostic logs remain available.
+- Product analytics capture is off by default, even in debug builds. Debug
+  capture requires both `analytics.enabled = true` and an explicit capture file
+  or literal loopback HTTP endpoint. It omits credentials and rejects redirects.
+  Release builds disable product analytics capture altogether. This setting is
+  independent of OTLP. Feedback collection is also off by default.
 
 These are application service boundaries. Shell commands and separately running
 MCP servers retain their own network permissions. OpenAI model names in the

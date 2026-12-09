@@ -10,6 +10,9 @@ pub(crate) fn analytics_events_client_from_config(
     config: &Config,
     runtime_auth_slot: Option<RuntimeAuthSlot>,
 ) -> AnalyticsEventsClient {
+    if config.analytics_enabled != Some(true) {
+        return AnalyticsEventsClient::disabled();
+    }
     let api_key_headers =
         if codex_model_provider::provider_uses_first_party_auth_path(&config.model_provider) {
             match config.model_provider.build_header_map() {

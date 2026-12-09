@@ -1019,6 +1019,25 @@ async fn flush_waits_for_preceding_fact_delivery() {
 }
 
 #[tokio::test]
+async fn loopback_destination_alone_does_not_enable_analytics() {
+    let manager = codex_login::AuthManager::from_auth_for_testing(
+        codex_login::CodexAuth::from_api_key("test"),
+    );
+    for consent in [None, Some(false), Some(true)] {
+        let client = AnalyticsEventsClient::new(
+            manager.clone(),
+            "http://127.0.0.1:1234".to_string(),
+            consent,
+        );
+        assert_eq!(
+            client.is_enabled(),
+            cfg!(debug_assertions) && consent == Some(true)
+        );
+        client.flush().await;
+    }
+}
+
+#[tokio::test]
 async fn flush_is_noop_when_analytics_is_disabled() {
     let client = AnalyticsEventsClient::new(
         codex_login::AuthManager::from_auth_for_testing(
@@ -1229,16 +1248,10 @@ async fn account_switch_between_batches_does_not_send_old_credentials() {
     let home = unique_capture_path("batch-account-switch");
     fs::create_dir_all(&home).unwrap();
     let mut stored: codex_login::AuthDotJson = serde_json::from_value(serde_json::json!({
-        "auth_mode": "chatgptAuthTokens",
-        "tokens": {
-            "id_token": "e30.e30.sig",
-            "access_token": "test-access-token-a",
-            "refresh_token": "",
-            "account_id": "account-a",
-        },
+        "auth_mode": "githubCopilot",
+        "github_copilot": crate::tests::copilot_credentials("account-a", "test-access-token-a"),
     }))
     .unwrap();
-    stored.last_refresh = Some(SystemTime::now().into());
     codex_login::save_auth(&home, &stored, Store::File, Default::default()).unwrap();
     let controller = NetworkPolicyController::default();
     let policy = controller.policy();
@@ -1297,9 +1310,10 @@ async fn account_switch_between_batches_does_not_send_old_credentials() {
                 requests.len() == 1
             };
             if first {
-                let tokens = stored.tokens.as_mut().unwrap();
-                tokens.account_id = Some("account-b".to_string());
-                tokens.access_token = "test-access-token-b".to_string();
+                stored.github_copilot = Some(crate::tests::copilot_credentials(
+                    "account-b",
+                    "test-access-token-b",
+                ));
                 codex_login::save_auth(&server_home, &stored, Store::File, Default::default())
                     .unwrap();
                 server_manager.reload().await;

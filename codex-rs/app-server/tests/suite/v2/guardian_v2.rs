@@ -857,7 +857,6 @@ async fn guardian_v2_routes_scoped_tool_approvals(
 
     let codex_home = TempDir::new()?;
     let analytics_server = responses::start_mock_server().await;
-    mount_analytics_capture(&analytics_server, codex_home.path()).await?;
     let mixed_evidence = matches!(transcript_content, TranscriptContent::MixedEvidence);
     let root_skill = if matches!(lifecycle, ThreadLifecycle::RootTrustedSkill) || mixed_evidence {
         let path = codex_home.path().join("skills/root-trusted/SKILL.md");
@@ -956,6 +955,7 @@ async fn guardian_v2_routes_scoped_tool_approvals(
             .disable_feature(Feature::EnableRequestCompression);
     }
     mock_config.write(codex_home.path())?;
+    mount_analytics_capture(&analytics_server, codex_home.path()).await?;
     if node_repl_review_required {
         let config = load_default_config_for_test(&codex_home).await;
         let mut model_info = codex_core::test_support::construct_model_info_offline(MODEL, &config);

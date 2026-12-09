@@ -385,6 +385,9 @@ impl AnalyticsEventsClient {
         runtime_auth: Option<(RuntimeAuthSlot, RuntimeAuthMode)>,
         api_key_headers: HeaderMap,
     ) -> Self {
+        if analytics_enabled != Some(true) {
+            return Self::disabled();
+        }
         let base_url = base_url.into();
         let runtime_auth = runtime_auth.filter(|_| match &base_url {
             ChatgptBaseUrl::Default => true,
@@ -395,7 +398,7 @@ impl AnalyticsEventsClient {
         });
         let destination = AnalyticsEventsDestination::from_base_url(base_url, api_key_headers);
         Self {
-            queue: (analytics_enabled != Some(false) && destination.is_enabled()).then(|| {
+            queue: destination.is_enabled().then(|| {
                 AnalyticsEventsQueue::new(Arc::clone(&auth_manager), destination, runtime_auth)
             }),
         }

@@ -1328,6 +1328,7 @@ async fn external_agent_config_import_reports_failed_sync_import_in_completion()
     let analytics_capture_file = analytics_capture_file.display().to_string();
     let mut mcp = TestAppServer::builder()
         .with_codex_home(codex_home.path())
+        .with_args(&["-c", "analytics.enabled=true"])
         .without_auto_env()
         .with_env_overrides(&[
             ("HOME", Some(home_dir.as_str())),
@@ -2842,6 +2843,6 @@ async fn external_agent_config_import_compacts_huge_session_before_first_follow_
 fn write_analytics_config(codex_home: &std::path::Path, base_url: &str) -> std::io::Result<()> {
     std::fs::write(
         codex_home.join("config.toml"),
-        format!("chatgpt_base_url = \"{base_url}\"\n"),
+        format!("analytics.enabled = true\nchatgpt_base_url = \"{base_url}\"\n"),
     )
 }

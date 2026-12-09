@@ -118,7 +118,6 @@ with urllib.request.urlopen(request, timeout=30) as response:
         .join("\n");
     std::fs::write(codex_home.path().join("requirements.toml"), hooks)?;
     let analytics_server = responses::start_mock_server().await;
-    mount_analytics_capture(&analytics_server, codex_home.path()).await?;
     MockResponsesConfig::new(&responses_url)
         .with_model(MODEL)
         .with_provider_config("supports_websockets = false")
@@ -129,6 +128,7 @@ with urllib.request.urlopen(request, timeout=30) as response:
         ))
         .enable_feature(Feature::GuardianApproval)
         .write(codex_home.path())?;
+    mount_analytics_capture(&analytics_server, codex_home.path()).await?;
     // The permission hooks run on the host and call back to its loopback server.
     // Their working directory must exist on that host even in remote-executor CI.
     let mut app_server = TestAppServer::builder()

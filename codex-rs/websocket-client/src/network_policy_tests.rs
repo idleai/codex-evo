@@ -14,7 +14,7 @@ use tokio_tungstenite::tungstenite::client::IntoClientRequest;
 async fn copilot_distribution_blocks_openai_websocket_before_proxy_or_socket_work() {
     let factory = HttpClientFactory::new(ReqwestDefault);
     let connector = WebSocketConnector::new(&factory).unwrap();
-    let request = "wss://chatgpt.com/backend-api/codex/responses"
+    let request = "wss://api.openai-staging.com/ws"
         .into_client_request()
         .unwrap();
     let result = connector

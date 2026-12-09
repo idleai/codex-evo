@@ -7042,7 +7042,7 @@ fn local_dev_builds_force_file_mcp_oauth_store_modes() {
 }
 
 #[tokio::test]
-async fn feedback_enabled_defaults_to_true() -> std::io::Result<()> {
+async fn telemetry_and_feedback_are_off_by_default() -> std::io::Result<()> {
     let codex_home = TempDir::new()?;
     let cfg = ConfigToml {
         feedback: Some(FeedbackConfigToml::default()),
@@ -7056,7 +7056,11 @@ async fn feedback_enabled_defaults_to_true() -> std::io::Result<()> {
     )
     .await?;
 
-    assert_eq!(config.feedback_enabled, true);
+    assert_ne!(config.analytics_enabled, Some(true));
+    assert!(!config.feedback_enabled);
+    assert_eq!(config.otel.exporter, OtelExporterKind::None);
+    assert_eq!(config.otel.trace_exporter, OtelExporterKind::None);
+    assert_eq!(config.otel.metrics_exporter, OtelExporterKind::None);
 
     Ok(())
 }

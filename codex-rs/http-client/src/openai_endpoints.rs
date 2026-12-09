@@ -9,6 +9,26 @@ pub enum OpenAiDestination {
     Other,
 }
 
+pub(crate) fn is_openai_service_host(host: &str) -> bool {
+    let host = host.trim_end_matches('.').to_ascii_lowercase();
+    [
+        "openai.com",
+        "openai.org",
+        "openai-staging.com",
+        "chatgpt.com",
+        "chatgpt-staging.com",
+        "oaistatic.com",
+        "oaiusercontent.com",
+    ]
+    .into_iter()
+    .any(|domain| {
+        host == domain
+            || host
+                .strip_suffix(domain)
+                .is_some_and(|prefix| prefix.ends_with('.'))
+    }) || (host.starts_with("o33249.ingest.") && host.ends_with(".sentry.io"))
+}
+
 pub fn classify_openai_api_url(destination: &str) -> OpenAiDestination {
     let Ok(url) = reqwest::Url::parse(destination) else {
         return OpenAiDestination::Other;
@@ -17,22 +37,7 @@ pub fn classify_openai_api_url(destination: &str) -> OpenAiDestination {
         return OpenAiDestination::Other;
     };
     let host = host.strip_suffix('.').unwrap_or(host);
-    let openai_owned = [
-        "openai.com",
-        "openai.org",
-        "openai-staging.com",
-        "chatgpt.com",
-        "chatgpt-staging.com",
-    ]
-    .iter()
-    .any(|domain| {
-        let host = host.trim_end_matches('.');
-        host == *domain
-            || host
-                .strip_suffix(*domain)
-                .is_some_and(|prefix| prefix.ends_with('.'))
-    });
-    if !openai_owned {
+    if !is_openai_service_host(host) {
         return OpenAiDestination::Other;
     }
     let supported_host = matches!(
@@ -86,6 +91,8 @@ mod tests {
             "http://api.openai.com/v1",
             "https://user@api.openai.com/v1",
             "https://other.openai.org/v1",
+            "https://files.oaiusercontent.com/v1",
+            "https://o33249.ingest.us.sentry.io/",
         ] {
             assert_eq!(
                 classify_openai_api_url(destination),

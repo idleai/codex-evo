@@ -142,7 +142,6 @@ async fn model_guardian_policy_scores_code_mode_cells(
         }
     };
     let analytics_server = responses::start_mock_server().await;
-    mount_analytics_capture(&analytics_server, codex_home.path()).await?;
     MockResponsesConfig::new(&responses_url)
         .with_model(MODEL)
         .with_provider_config("supports_websockets = false")
@@ -157,6 +156,7 @@ async fn model_guardian_policy_scores_code_mode_cells(
         .enable_feature(Feature::GuardianApproval)
         .enable_feature(Feature::CodeModeOnly)
         .write(codex_home.path())?;
+    mount_analytics_capture(&analytics_server, codex_home.path()).await?;
     let config = load_default_config_for_test(&codex_home).await;
     let mut model = codex_core::test_support::construct_model_info_offline(MODEL, &config);
     model.guardian = match policy_config {

@@ -33,7 +33,7 @@ impl Collector {
             headers: Default::default(),
             tls: None,
         };
-        StatuslineMetrics::new(config, Some(self.client.clone()), "codex-tui")
+        StatuslineMetrics::new(config, Some(self.client.clone()))
     }
 
     pub(crate) fn snapshot(&self) -> Vec<String> {
@@ -60,29 +60,15 @@ impl Collector {
 }
 
 #[tokio::test]
-async fn custom_resources_and_otlp_headers_suppress_builtin_reporting() {
+async fn builtin_reporting_stays_disabled_even_with_consent() {
     let mut app = crate::app::test_support::make_test_app().await;
     app.config.otel.metrics_exporter = OtelExporterKind::Statsig;
     let collector = Collector::new();
-    for key in [
-        None,
-        Some("OTEL_RESOURCE_ATTRIBUTES"),
-        Some("OTEL_EXPORTER_OTLP_METRICS_HEADERS"),
-        Some("OTEL_EXPORTER_OTLP_HEADERS"),
-    ] {
-        let metrics = StatuslineMetrics::with_env(
-            &app.config,
-            Some(collector.client.clone()),
-            "codex-tui",
-            |name| (key == Some(name)).then(|| "private=value".into()),
-        );
+    for consent in [None, Some(false), Some(true)] {
+        app.config.analytics_enabled = consent;
+        let metrics = StatuslineMetrics::new(&app.config, Some(collector.client.clone()));
         metrics.record(&app.config, "codex.statusline.picker_opened", &[]);
-        let expected = if key.is_none() {
-            vec!["picker_opened 1"]
-        } else {
-            vec![]
-        };
-        assert_eq!(collector.snapshot(), expected);
+        assert!(collector.snapshot().is_empty());
     }
 }
 
@@ -95,7 +81,7 @@ async fn metrics_skip_changed_destinations_and_custom_builtin_resources() {
     app.config.otel.metrics_exporter = OtelExporterKind::Statsig;
     metrics.record(&app.config, "codex.statusline.picker_opened", &[]);
     app.config.otel.environment = "custom".into();
-    let metrics = StatuslineMetrics::new(&app.config, Some(collector.client.clone()), "codex-tui");
+    let metrics = StatuslineMetrics::new(&app.config, Some(collector.client.clone()));
     metrics.record(&app.config, "codex.statusline.picker_opened", &[]);
     assert_eq!(collector.snapshot(), ["picker_opened 1"]);
 }

@@ -101,8 +101,7 @@ pub fn start_global_timer(name: &str, tags: &[(&str, &str)]) -> MetricsResult<Ti
     metrics.start_timer(name, tags)
 }
 
-/// Returns the resolved Statsig metrics settings for the globally installed
-/// OTEL metrics client, if the active metrics exporter is Statsig.
+/// This distribution never delegates a built-in metrics exporter to child processes.
 pub fn global_statsig_metrics_settings() -> Option<StatsigMetricsSettings> {
-    crate::metrics::global_statsig_settings()
+    None
 }

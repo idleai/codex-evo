@@ -249,8 +249,8 @@ pub enum HistoryPersistence {
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Default, JsonSchema)]
 #[schemars(deny_unknown_fields)]
 pub struct AnalyticsConfigToml {
-    /// When `false`, disables OpenAI analytics across Codex product surfaces in this profile.
-    /// Custom OTLP metrics exporters remain enabled; set `otel.metrics_exporter = "none"` to disable them.
+    /// Opt in to local product analytics capture in debug builds. Defaults to `false`.
+    /// Does not enable or disable explicitly configured OTLP exporters.
     pub enabled: Option<bool>,
 }
 
@@ -647,6 +647,12 @@ pub enum OtelExporterKind {
     },
 }
 
+impl OtelExporterKind {
+    pub fn is_otlp(&self) -> bool {
+        matches!(self, Self::OtlpHttp { .. } | Self::OtlpGrpc { .. })
+    }
+}
+
 /// OTEL settings loaded from config.toml. Fields are optional so we can apply defaults.
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Default, JsonSchema)]
 #[schemars(deny_unknown_fields)]
@@ -679,8 +685,7 @@ pub struct OtelConfigToml {
     /// Optional trace exporter
     pub trace_exporter: Option<OtelExporterKind>,
 
-    /// Metrics exporter. Defaults to `statsig`, which follows `analytics.enabled`.
-    /// Custom OTLP exporters are independent of `analytics.enabled`; `none` disables metrics export.
+    /// Metrics exporter. Defaults to `none`. Explicit OTLP exporters are independent of `analytics.enabled`.
     pub metrics_exporter: Option<OtelExporterKind>,
 
     /// Attributes to add to every exported trace span.

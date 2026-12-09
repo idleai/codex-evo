@@ -730,11 +730,8 @@ pub(super) async fn run_main_inner(
         .as_ref()
         .and_then(codex_otel::OtelProvider::metrics)
         .cloned();
-    let statusline_metrics = crate::statusline_metrics::StatuslineMetrics::new(
-        &config,
-        metrics.clone(),
-        &otel_originator,
-    );
+    let statusline_metrics =
+        crate::statusline_metrics::StatuslineMetrics::new(&config, metrics.clone());
     if let Some(metrics) = &metrics {
         let _ = codex_otel::record_process_start_once(metrics, otel_originator.as_str());
         let telemetry =

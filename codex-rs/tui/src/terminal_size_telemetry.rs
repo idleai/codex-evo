@@ -1,17 +1,12 @@
 //! Shared terminal-cell buckets and best-effort observations using the existing metrics provider.
 
 use crate::legacy_core::config::Config;
-use codex_config::types::OtelExporterKind;
 use ratatui::layout::Size;
 
 pub(crate) type LaunchTags = Vec<(&'static str, &'static str)>;
 
 pub(crate) fn enabled(config: &Config) -> bool {
-    match config.otel.metrics_exporter {
-        OtelExporterKind::None => false,
-        OtelExporterKind::Statsig => config.analytics_enabled != Some(false),
-        OtelExporterKind::OtlpHttp { .. } | OtelExporterKind::OtlpGrpc { .. } => true,
-    }
+    config.otel.metrics_exporter.is_otlp()
 }
 
 pub(crate) fn tags(size: Size) -> [(&'static str, &'static str); 2] {
@@ -58,7 +53,7 @@ pub(crate) fn record(context: &LaunchTags, config: &Config, reason: &'static str
             "codex.tui.terminal_size",
             /*inc*/ 1,
             &labels,
-            config.analytics_enabled != Some(false),
+            config.analytics_enabled == Some(true),
         );
     }
 }

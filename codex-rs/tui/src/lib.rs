@@ -2078,8 +2078,7 @@ async fn run_ratatui_app(
     );
 
     // Count launches that reach final config resolution, regardless of screen policy.
-    if config.analytics_enabled != Some(false)
-        && config.otel.metrics_exporter != codex_config::types::OtelExporterKind::None
+    if config.otel.metrics_exporter.is_otlp()
         && let Some(metrics) = codex_otel::global()
     {
         let _ = metrics.counter(
