@@ -87,6 +87,8 @@ pub struct ModelProvider {
     pub credential_file: ::core::option::Option<::prost::alloc::string::String>,
     #[prost(message, optional, tag = "23")]
     pub capabilities: ::core::option::Option<ModelProviderCapabilities>,
+    #[prost(string, optional, tag = "24")]
+    pub usage_url: ::core::option::Option<::prost::alloc::string::String>,
     #[prost(bool, optional, tag = "1001")]
     pub supports_namespace_tools: ::core::option::Option<bool>,
     #[prost(bool, optional, tag = "1002")]

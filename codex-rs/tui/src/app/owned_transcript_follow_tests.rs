@@ -11,12 +11,13 @@ use pretty_assertions::assert_eq;
 async fn follow_control_click_preserves_draft_caret_and_composer_geometry() -> Result<()> {
     let mut app = crate::app::test_support::make_test_app().await;
     app.local_settings.tui.animations = false;
+    let tui = app.local_settings.tui.clone();
     app.chat_widget.apply_config_preference(
         crate::config_panel::ConfigPreference::Toggle {
             setting: crate::config_panel::ConfigToggle::Animations,
             enabled: false,
         },
-        &app.local_settings.tui,
+        &tui,
     );
     let mut server = Box::pin(crate::start_embedded_app_server_for_picker(&app.config)).await?;
     let mut tui = crate::tui::test_support::make_test_tui()?;
@@ -36,6 +37,7 @@ async fn follow_control_click_preserves_draft_caret_and_composer_geometry() -> R
                         thread_id: ThreadId::new().to_string(),
                         turn: codex_app_server_protocol::Turn {
                             id: "turn".into(),
+                            client_turn_id: None,
                             root_turn_id: None,
                             items_view: codex_app_server_protocol::TurnItemsView::Full,
                             items: Vec::new(),
@@ -64,8 +66,7 @@ async fn follow_control_click_preserves_draft_caret_and_composer_geometry() -> R
                 ),
             );
         }
-        app.transcript_view
-            .scroll(&app.transcript_cells, /*rows*/ -10);
+        app.scroll_transcript(/*rows*/ -10);
         tui.screen_size_for_event(&TuiEvent::Resize(size))?;
         app.render_owned_transcript(&mut tui, size)?;
         let scrolled_cursor = tui.terminal.last_known_cursor_pos;
@@ -197,7 +198,6 @@ async fn follow_control_click_preserves_draft_caret_and_composer_geometry() -> R
                 ));
             }
 
-            app.local_settings.tui.collapse_turn_details = true;
             for id in 1..=6 {
                 app.transcript_cells
                     .push(Arc::new(crate::history_cell::new_web_search_call(
@@ -210,15 +210,18 @@ async fn follow_control_click_preserves_draft_caret_and_composer_geometry() -> R
             tui.screen_size_for_event(&TuiEvent::Resize(size))?;
             app.render_owned_transcript(&mut tui, size)?;
             for key in [KeyCode::F(4), KeyCode::Enter] {
-                app.transcript_view
-                    .handle_key(key.into(), &app.transcript_cells);
+                let thread_view = app.thread_views.current_mut();
+                thread_view
+                    .transcript_view
+                    .handle_key(key.into(), &thread_view.transcript_cells);
             }
             app.render_owned_transcript(&mut tui, size)?;
-            app.transcript_view
-                .scroll(&app.transcript_cells, /*rows*/ 2);
+            app.scroll_transcript(/*rows*/ 2);
             app.render_owned_transcript(&mut tui, size)?;
-            app.transcript_view
-                .handle_key(KeyCode::Enter.into(), &app.transcript_cells);
+            let thread_view = app.thread_views.current_mut();
+            thread_view
+                .transcript_view
+                .handle_key(KeyCode::Enter.into(), &thread_view.transcript_cells);
             app.transcript_view.show_copy_feedback(
                 &Ok(crate::clipboard_copy::CopyStatus::Confirmed),
                 /*characters*/ 24,

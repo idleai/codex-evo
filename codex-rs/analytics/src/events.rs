@@ -18,6 +18,7 @@ use crate::facts::GoalEventKind;
 use crate::facts::HookRunFact;
 use crate::facts::ImagePreparationMetadata;
 use crate::facts::InvocationType;
+use crate::facts::PluginEventMetadata;
 use crate::facts::PluginInstallRequested;
 use crate::facts::PluginState;
 use crate::facts::SubAgentThreadStartedInput;
@@ -35,7 +36,9 @@ use codex_app_server_protocol::CommandExecutionSource;
 use codex_login::default_client::originator;
 use codex_plugin::PluginId;
 use codex_plugin::PluginTelemetryMetadata;
+use codex_plugin_archive_verification::PluginInstallTelemetry;
 use codex_protocol::approvals::NetworkApprovalProtocol;
+use codex_protocol::error::CodexErrorSubreason;
 use codex_protocol::models::AdditionalPermissionProfile;
 use codex_protocol::models::SandboxPermissions;
 use codex_protocol::protocol::GuardianAssessmentOutcome;
@@ -81,6 +84,7 @@ pub(crate) enum TrackEventRequest {
     Compaction(Box<CodexCompactionEventRequest>),
     Goal(Box<CodexGoalEventRequest>),
     ThreadHintStatus(Box<crate::thread_hint::ThreadHintStatusEventRequest>),
+    McpRuntimeRefresh(Box<crate::mcp_runtime_refresh::McpRuntimeRefreshEventRequest>),
     TurnEvent(Box<CodexTurnEventRequest>),
     TurnSteer(CodexTurnSteerEventRequest),
     ArtifactOperation(CodexArtifactOperationEventRequest),
@@ -414,6 +418,7 @@ pub struct GuardianReviewEventParams {
     pub guardian_context_mode: Option<&'static str>,
     pub thread_id: String,
     pub turn_id: String,
+    pub root_turn_id: Option<String>,
     pub review_id: String,
     pub target_item_id: Option<String>,
     pub approval_request_source: GuardianApprovalRequestSource,
@@ -454,6 +459,7 @@ pub struct GuardianReviewEventParams {
 pub struct GuardianReviewTrackContext {
     thread_id: String,
     turn_id: String,
+    root_turn_id: Option<String>,
     review_id: String,
     target_item_id: Option<String>,
     approval_request_source: GuardianApprovalRequestSource,
@@ -463,9 +469,11 @@ pub struct GuardianReviewTrackContext {
 }
 
 impl GuardianReviewTrackContext {
+    #[allow(clippy::too_many_arguments)]
     pub fn new(
         thread_id: String,
         turn_id: String,
+        root_turn_id: Option<String>,
         review_id: String,
         target_item_id: Option<String>,
         approval_request_source: GuardianApprovalRequestSource,
@@ -475,6 +483,7 @@ impl GuardianReviewTrackContext {
         Self {
             thread_id,
             turn_id,
+            root_turn_id,
             review_id,
             target_item_id,
             approval_request_source,
@@ -495,6 +504,7 @@ impl GuardianReviewTrackContext {
             guardian_context_mode: result.guardian_context_mode,
             thread_id: self.thread_id.clone(),
             turn_id: self.turn_id.clone(),
+            root_turn_id: self.root_turn_id.clone(),
             review_id: self.review_id.clone(),
             target_item_id: self.target_item_id.clone(),
             approval_request_source: self.approval_request_source,
@@ -546,6 +556,8 @@ impl GuardianReviewTrackContext {
 #[derive(Debug)]
 pub struct GuardianReviewAnalyticsResult {
     pub guardian_context_mode: Option<&'static str>,
+    /// Local completion time of the final attempt's accepted assessment, before feedback and cleanup.
+    pub verdict_validated_at: Option<std::time::Instant>,
     pub decision: GuardianReviewDecision,
     pub terminal_status: GuardianReviewTerminalStatus,
     pub failure_reason: Option<GuardianReviewFailureReason>,
@@ -575,6 +587,7 @@ impl GuardianReviewAnalyticsResult {
     pub fn without_session() -> Self {
         Self {
             guardian_context_mode: None,
+            verdict_validated_at: None,
             decision: GuardianReviewDecision::Denied,
             terminal_status: GuardianReviewTerminalStatus::FailedClosed,
             failure_reason: None,
@@ -1171,6 +1184,7 @@ pub(crate) struct CodexTurnEventParams {
     pub(crate) explicit_client_interrupt_requested_at_ms: Option<u64>,
     pub(crate) turn_error: Option<CodexErrorInfo>,
     pub(crate) codex_error_kind: Option<CodexErrKind>,
+    pub(crate) codex_error_subreason: Option<CodexErrorSubreason>,
     pub(crate) codex_error_http_status_code: Option<u16>,
     /// The server-selected window responsible for a usage limit, when known.
     pub(crate) usage_limit_window_minutes: Option<u16>,
@@ -1237,6 +1251,8 @@ pub(crate) struct CodexTurnSteerEventRequest {
 
 #[derive(Serialize)]
 pub(crate) struct CodexPluginMetadata {
+    #[serde(flatten)]
+    pub(crate) install_telemetry: PluginInstallTelemetry,
     pub(crate) plugin_id: Option<String>,
     pub(crate) remote_plugin_id: Option<String>,
     pub(crate) plugin_name: Option<String>,
@@ -1348,7 +1364,7 @@ pub(crate) struct CodexPluginUsedEventRequest {
     pub(crate) event_params: CodexPluginUsedMetadata,
 }
 
-pub(crate) fn plugin_state_event_type(state: PluginState) -> &'static str {
+pub(crate) fn plugin_state_event_type(state: &PluginState) -> &'static str {
     match state {
         PluginState::Installed => "codex_plugin_installed",
         PluginState::Uninstalled => "codex_plugin_uninstalled",
@@ -1374,6 +1390,15 @@ pub(crate) fn codex_app_metadata(
     }
 }
 
+impl From<PluginEventMetadata> for CodexPluginMetadata {
+    fn from(metadata: PluginEventMetadata) -> Self {
+        Self {
+            install_telemetry: metadata.install_telemetry,
+            ..codex_plugin_metadata(metadata.plugin)
+        }
+    }
+}
+
 pub(crate) fn codex_plugin_metadata(plugin: PluginTelemetryMetadata) -> CodexPluginMetadata {
     codex_plugin_metadata_with_product_client_id(plugin, originator().value)
 }
@@ -1388,6 +1413,7 @@ fn codex_plugin_metadata_with_product_client_id(
         capability_summary,
     } = plugin;
     CodexPluginMetadata {
+        install_telemetry: PluginInstallTelemetry::default(),
         plugin_id: plugin_id.as_ref().map(PluginId::as_key),
         remote_plugin_id,
         plugin_name: plugin_id

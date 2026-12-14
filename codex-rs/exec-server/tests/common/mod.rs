@@ -1,5 +1,6 @@
 use std::path::PathBuf;
 
+#[cfg(test)]
 pub(crate) mod exec_server;
 
 #[path = "../../src/bin/test_helper/protocol.rs"]

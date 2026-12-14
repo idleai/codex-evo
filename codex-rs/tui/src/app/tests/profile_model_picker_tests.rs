@@ -63,7 +63,10 @@ service_tier = "default"
         })
         .build()
         .await?;
-    app.local_settings = crate::local_settings::LocalSettings::from(&app.config);
+    app.local_settings = crate::local_settings::LocalSettings::from_layers(
+        &app.config.codex_home,
+        &app.config.config_layer_stack,
+    )?;
     Ok(())
 }
 

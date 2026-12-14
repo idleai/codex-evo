@@ -3,6 +3,7 @@ mod precomputed_exports;
 mod protocol;
 pub mod rpc;
 mod server_path;
+mod turn_metadata_extractors;
 
 pub use experimental_api::*;
 pub use precomputed_exports::GenerateTsOptions;
@@ -51,6 +52,8 @@ pub use schema_fixtures::read_schema_fixture_tree;
 pub use schema_fixtures::write_schema_fixtures;
 #[cfg(test)]
 pub use schema_fixtures::write_schema_fixtures_with_options;
+pub use turn_metadata_extractors::FORMAT as TURN_METADATA_FORMAT;
+pub use turn_metadata_extractors::extract as extract_turn_metadata;
 
 #[cfg(not(test))]
 pub(crate) use codex_app_server_protocol_noop_macros::JsonSchema;

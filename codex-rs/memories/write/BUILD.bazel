@@ -11,4 +11,5 @@ codex_rust_crate(
         "//codex-rs/cli:codex",
         "//codex-rs/linux-sandbox:codex-linux-sandbox",
     ],
+    linux_python_tests = ["write-unit-tests"],
 )

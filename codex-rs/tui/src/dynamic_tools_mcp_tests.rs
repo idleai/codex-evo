@@ -17,6 +17,7 @@ async fn dropping_server_releases_backend_with_an_open_mcp_session() -> color_ey
         AppEventSender::new(events),
         status,
         /*worktrees*/ None,
+        /*sidebar_backend*/ None,
     )
     .await?;
     drop(client);

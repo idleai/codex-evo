@@ -78,7 +78,7 @@ impl App {
         thread_id: Option<ThreadId>,
     ) {
         let request_handle = app_server.request_handle();
-        let app_event_tx = self.app_event_tx.clone();
+        let app_event_tx = self.chat_widget.event_sender().clone();
         let request_thread_id = self.mcp_inventory_request_thread_id(thread_id);
         tokio::spawn(async move {
             let result = fetch_all_mcp_server_statuses(request_handle, detail, request_thread_id)
@@ -94,8 +94,9 @@ impl App {
 
     fn mcp_inventory_request_thread_id(&self, thread_id: Option<ThreadId>) -> Option<ThreadId> {
         thread_id.filter(|thread_id| {
-            self.active_thread_id == Some(*thread_id)
+            self.active_thread_id() == Some(*thread_id)
                 && self
+                    .threads
                     .agent_navigation
                     .get(thread_id)
                     .is_none_or(|entry| !entry.is_closed)
@@ -169,7 +170,7 @@ impl App {
             return;
         }
         let request_handle = app_server.request_handle();
-        let app_event_tx = self.app_event_tx.clone();
+        let app_event_tx = self.chat_widget.event_sender().clone();
         tokio::spawn(async move {
             let result = tokio::time::timeout(
                 THREAD_USAGE_FETCH_TIMEOUT,
@@ -225,7 +226,7 @@ impl App {
             return;
         }
         let request_handle = app_server.request_handle();
-        let app_event_tx = self.app_event_tx.clone();
+        let app_event_tx = self.chat_widget.event_sender().clone();
         tokio::spawn(async move {
             let result = tokio::time::timeout(
                 WORKSPACE_HEADLINE_FETCH_TIMEOUT,
@@ -275,7 +276,7 @@ impl App {
             return;
         }
         let request_handle = app_server.request_handle();
-        let app_event_tx = self.app_event_tx.clone();
+        let app_event_tx = self.chat_widget.event_sender().clone();
         let cwd = self.chat_widget.session_cwd().clone();
         tokio::spawn(async move {
             let request_id = RequestId::String(format!("startup-skills-list-{}", Uuid::new_v4()));
@@ -299,7 +300,7 @@ impl App {
         force_refetch: bool,
     ) {
         let request_handle = app_server.request_handle();
-        let app_event_tx = self.app_event_tx.clone();
+        let app_event_tx = self.chat_widget.event_sender().clone();
         let thread_id = self.current_displayed_thread_id();
         let cwd = self.chat_widget.config_ref().cwd.to_path_buf();
         let generation = self.chat_widget.connector_scope_generation();
@@ -322,9 +323,10 @@ impl App {
     }
 
     pub(super) fn fetch_plugins_list(&mut self, app_server: &AppServerSession, cwd: PathBuf) {
+        let generation = self.chat_widget.plugin_account_generation;
         self.chat_widget.on_plugins_list_fetch_started(cwd.clone());
         let request_handle = app_server.request_handle();
-        let app_event_tx = self.app_event_tx.clone();
+        let app_event_tx = self.chat_widget.event_sender().clone();
         let plugin_sharing_enabled = self.config.features.enabled(Feature::PluginSharing);
         let remote_plugin_enabled = self.config.features.enabled(Feature::RemotePlugin);
         tokio::spawn(async move {
@@ -333,6 +335,7 @@ impl App {
                 .map_err(|err| err.to_string());
             let should_fetch_additional_remote_sections = result.is_ok();
             app_event_tx.send(AppEvent::PluginsLoaded {
+                generation,
                 cwd: cwd.clone(),
                 result,
             });
@@ -345,6 +348,7 @@ impl App {
                 )
                 .await;
                 app_event_tx.send(AppEvent::PluginRemoteSectionsLoaded {
+                    generation,
                     cwd,
                     marketplaces,
                     section_errors,
@@ -359,7 +363,7 @@ impl App {
         target: HooksListTarget,
     ) {
         let request_handle = app_server.request_handle();
-        let app_event_tx = self.app_event_tx.clone();
+        let app_event_tx = self.chat_widget.event_sender().clone();
         tokio::spawn(async move {
             let result = fetch_hooks_list(request_handle, &target)
                 .await
@@ -375,7 +379,7 @@ impl App {
         params: PluginReadParams,
     ) {
         let request_handle = app_server.request_handle();
-        let app_event_tx = self.app_event_tx.clone();
+        let app_event_tx = self.chat_widget.event_sender().clone();
         tokio::spawn(async move {
             let result = fetch_plugin_detail(request_handle, params)
                 .await
@@ -390,6 +394,7 @@ impl App {
         cwd: PathBuf,
         source: String,
     ) {
+        let owner = app_server.backend_id();
         let request_handle = app_server.request_handle();
         let app_event_tx = self.app_event_tx.clone();
         tokio::spawn(async move {
@@ -399,6 +404,7 @@ impl App {
                 .await
                 .map_err(|err| format!("Failed to add marketplace: {err}"));
             app_event_tx.send(AppEvent::MarketplaceAddLoaded {
+                owner,
                 cwd: cwd_for_event,
                 source: source_for_event,
                 result,
@@ -413,6 +419,7 @@ impl App {
         marketplace_name: String,
         marketplace_display_name: String,
     ) {
+        let owner = app_server.backend_id();
         let request_handle = app_server.request_handle();
         let app_event_tx = self.app_event_tx.clone();
         tokio::spawn(async move {
@@ -422,6 +429,7 @@ impl App {
                 .await
                 .map_err(|err| format!("Failed to remove marketplace: {err}"));
             app_event_tx.send(AppEvent::MarketplaceRemoveLoaded {
+                owner,
                 cwd: cwd_for_event,
                 marketplace_name: marketplace_name_for_event,
                 marketplace_display_name,
@@ -436,6 +444,7 @@ impl App {
         cwd: PathBuf,
         marketplace_name: Option<String>,
     ) {
+        let owner = app_server.backend_id();
         let request_handle = app_server.request_handle();
         let app_event_tx = self.app_event_tx.clone();
         tokio::spawn(async move {
@@ -444,6 +453,7 @@ impl App {
                 .await
                 .map_err(|err| format!("Failed to upgrade marketplace: {err}"));
             app_event_tx.send(AppEvent::MarketplaceUpgradeLoaded {
+                owner,
                 cwd: cwd_for_event,
                 result,
             });
@@ -458,6 +468,7 @@ impl App {
         plugin_name: String,
         plugin_display_name: String,
     ) {
+        let owner = app_server.backend_id();
         let request_handle = app_server.request_handle();
         let app_event_tx = self.app_event_tx.clone();
         tokio::spawn(async move {
@@ -468,6 +479,7 @@ impl App {
                 .await
                 .map_err(|err| format!("Failed to install plugin: {err}"));
             app_event_tx.send(AppEvent::PluginInstallLoaded {
+                owner,
                 cwd: cwd_for_event,
                 location: location_for_event,
                 plugin_name: plugin_name_for_event,
@@ -484,6 +496,7 @@ impl App {
         plugin_id: String,
         plugin_display_name: String,
     ) {
+        let owner = app_server.backend_id();
         let request_handle = app_server.request_handle();
         let app_event_tx = self.app_event_tx.clone();
         tokio::spawn(async move {
@@ -493,6 +506,7 @@ impl App {
                 .await
                 .map_err(|err| format!("Failed to uninstall plugin: {err}"));
             app_event_tx.send(AppEvent::PluginUninstallLoaded {
+                owner,
                 cwd: cwd_for_event,
                 plugin_id: plugin_id_for_event,
                 plugin_display_name,
@@ -525,6 +539,7 @@ impl App {
         plugin_id: String,
         enabled: bool,
     ) {
+        let owner = app_server.backend_id();
         let request_handle = app_server.request_handle();
         let app_event_tx = self.app_event_tx.clone();
         tokio::spawn(async move {
@@ -535,6 +550,7 @@ impl App {
                 .map(|_| ())
                 .map_err(|err| format!("Failed to update plugin config: {err}"));
             app_event_tx.send(AppEvent::PluginEnabledSet {
+                owner,
                 cwd: cwd_for_event,
                 plugin_id: plugin_id_for_event,
                 enabled,
@@ -619,26 +635,36 @@ impl App {
     }
 
     pub(super) fn refresh_plugin_mentions(&mut self, app_server: &AppServerSession) {
+        let request_id = Uuid::new_v4();
+        self.chat_widget.pending_plugin_mentions_refresh = Some(request_id);
         let cwd = self.config.cwd.to_path_buf();
         let request_handle = app_server.request_handle();
-        let app_event_tx = self.app_event_tx.clone();
+        let app_event_tx = self.chat_widget.event_sender().clone();
+        let generation = self.chat_widget.plugin_account_generation;
+        let backend = app_server.backend_id();
+        let mode = app_server.thread_params_mode();
         if !self.config.features.enabled(Feature::Plugins) {
-            app_event_tx.send(AppEvent::PluginMentionsLoaded { cwd, plugins: None });
+            app_event_tx.send(AppEvent::PluginMentionsLoaded {
+                generation,
+                backend,
+                request_id,
+                cwd,
+                result: Ok(None),
+            });
             return;
         }
 
         tokio::spawn(async move {
-            match fetch_plugin_mentions(request_handle, cwd.clone()).await {
-                Ok(plugins) => {
-                    app_event_tx.send(AppEvent::PluginMentionsLoaded {
-                        cwd,
-                        plugins: Some(plugins),
-                    });
-                }
-                Err(err) => {
-                    tracing::warn!(error = %err, "plugin/installed failed while refreshing plugin mention candidates");
-                }
-            }
+            let result = fetch_plugin_mentions(request_handle, request_id, cwd.clone(), mode)
+                .await
+                .map(Some);
+            app_event_tx.send(AppEvent::PluginMentionsLoaded {
+                generation,
+                backend,
+                request_id,
+                cwd,
+                result,
+            });
         });
     }
 
@@ -685,7 +711,9 @@ impl App {
             });
         });
     }
+}
 
+impl super::thread_views::ThreadView {
     pub(super) fn handle_feedback_thread_event(&mut self, event: FeedbackThreadEvent) {
         match event.result {
             Ok(FeedbackReceipt::Uploaded { thread_id }) => {
@@ -709,39 +737,25 @@ impl App {
                 .add_to_history(history_cell::new_error_event(err)),
         }
     }
+}
 
+impl App {
     pub(super) async fn enqueue_thread_feedback_event(
         &mut self,
         thread_id: ThreadId,
         event: FeedbackThreadEvent,
     ) {
-        let (sender, store) = {
-            let channel = self.ensure_thread_channel(thread_id);
-            (channel.sender.clone(), Arc::clone(&channel.store))
-        };
-
-        let should_send = {
+        let store = self.local_thread_event_store(thread_id);
+        {
             let mut guard = store.lock().await;
-            guard.replay_may_have_output |= !guard.active;
+            guard.replay_may_have_output |= self.active_thread_id() != Some(thread_id);
             guard.push_buffered_event(ThreadBufferedEvent::FeedbackSubmission(event.clone()));
-            guard.active
-        };
-
-        if should_send {
-            match sender.try_send(ThreadBufferedEvent::FeedbackSubmission(event)) {
-                Ok(()) => {}
-                Err(TrySendError::Full(event)) => {
-                    tokio::spawn(async move {
-                        if let Err(err) = sender.send(event).await {
-                            tracing::warn!("thread {thread_id} event channel closed: {err}");
-                        }
-                    });
-                }
-                Err(TrySendError::Closed(_)) => {
-                    tracing::warn!("thread {thread_id} event channel closed");
-                }
-            }
         }
+        self.deliver_view_event(
+            thread_id,
+            &store,
+            ThreadBufferedEvent::FeedbackSubmission(event),
+        );
     }
 
     pub(super) async fn handle_feedback_submitted(
@@ -813,9 +827,9 @@ impl App {
         };
 
         self.transcript_cells.remove(index);
-        self.native_history.retain(&self.transcript_cells);
+        self.retain_native_history();
         if let Some(Overlay::Transcript(overlay)) = &mut self.overlay {
-            overlay.replace_cells(self.transcript_cells.clone());
+            overlay.replace_cells(self.thread_views.current().transcript_cells.clone());
         }
     }
 }
@@ -835,6 +849,7 @@ pub(super) async fn fetch_all_mcp_server_statuses(
             .request_typed(ClientRequest::McpServerStatusList {
                 request_id,
                 params: ListMcpServerStatusParams {
+                    connector_id: None,
                     environment_id: None,
                     cursor: cursor.clone(),
                     limit: Some(100),
@@ -865,6 +880,7 @@ pub(super) async fn fetch_account_rate_limits(
         .request_typed(ClientRequest::GetAccountRateLimits {
             request_id: request_id.clone(),
             params: Some(GetAccountRateLimitsParams {
+                thread_id: None,
                 supports_luna_reserve: true,
                 exclude_reset_credit_details: origin == RateLimitRefreshOrigin::Periodic,
             }),
@@ -1353,47 +1369,6 @@ pub(super) fn build_feedback_params(
     }
 }
 
-/// Convert flat `McpServerStatus` responses into the per-server maps used by the
-/// in-process MCP subsystem (tools keyed as `mcp__{server}__{tool}`, plus
-/// per-server resource/template/auth maps). Test-only because the TUI
-/// renders directly from `McpServerStatus` rather than these maps.
-#[cfg(test)]
-pub(super) type McpInventoryMaps = (
-    HashMap<String, codex_protocol::mcp::Tool>,
-    HashMap<String, Vec<codex_protocol::mcp::Resource>>,
-    HashMap<String, Vec<codex_protocol::mcp::ResourceTemplate>>,
-    HashMap<String, McpAuthStatus>,
-);
-
-#[cfg(test)]
-pub(super) fn mcp_inventory_maps_from_statuses(statuses: Vec<McpServerStatus>) -> McpInventoryMaps {
-    let mut tools = HashMap::new();
-    let mut resources = HashMap::new();
-    let mut resource_templates = HashMap::new();
-    let mut auth_statuses = HashMap::new();
-
-    for status in statuses {
-        let server_name = status.name;
-        auth_statuses.insert(
-            server_name.clone(),
-            match status.auth_status {
-                codex_app_server_protocol::McpAuthStatus::Unknown => McpAuthStatus::Unknown,
-                codex_app_server_protocol::McpAuthStatus::Unsupported => McpAuthStatus::Unsupported,
-                codex_app_server_protocol::McpAuthStatus::NotLoggedIn => McpAuthStatus::NotLoggedIn,
-                codex_app_server_protocol::McpAuthStatus::BearerToken => McpAuthStatus::BearerToken,
-                codex_app_server_protocol::McpAuthStatus::OAuth => McpAuthStatus::OAuth,
-            },
-        );
-        resources.insert(server_name.clone(), status.resources);
-        resource_templates.insert(server_name.clone(), status.resource_templates);
-        for (tool_name, tool) in status.tools {
-            tools.insert(format!("mcp__{server_name}__{tool_name}"), tool);
-        }
-    }
-
-    (tools, resources, resource_templates, auth_statuses)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1403,7 +1378,6 @@ mod tests {
     use codex_app_server_protocol::PluginMarketplaceEntry;
     use codex_app_server_protocol::ThreadUsage;
     use codex_config::types::AuthCredentialsStoreMode;
-    use codex_protocol::mcp::Tool;
     use codex_utils_absolute_path::AbsolutePathBuf;
     use pretty_assertions::assert_eq;
 
@@ -1664,78 +1638,12 @@ mod tests {
         );
     }
 
-    #[test]
-    fn mcp_inventory_maps_prefix_tool_names_by_server() {
-        let statuses = vec![
-            McpServerStatus {
-                environment_id: None,
-                server_capabilities: None,
-                tool_list_meta: None,
-                tools_error: None,
-                name: "docs".to_string(),
-                runtime_status: None,
-                plugin_id: None,
-                http_origin: None,
-                server_info: None,
-                tools: HashMap::from([(
-                    "list".to_string(),
-                    Tool {
-                        description: None,
-                        name: "list".to_string(),
-                        title: None,
-                        input_schema: serde_json::json!({"type": "object"}),
-                        output_schema: None,
-                        annotations: None,
-                        icons: None,
-                        meta: None,
-                    },
-                )]),
-                resources: Vec::new(),
-                resource_templates: Vec::new(),
-                auth_status: codex_app_server_protocol::McpAuthStatus::Unsupported,
-            },
-            McpServerStatus {
-                environment_id: None,
-                server_capabilities: None,
-                tool_list_meta: None,
-                tools_error: None,
-                name: "disabled".to_string(),
-                runtime_status: None,
-                plugin_id: None,
-                http_origin: None,
-                server_info: None,
-                tools: HashMap::new(),
-                resources: Vec::new(),
-                resource_templates: Vec::new(),
-                auth_status: codex_app_server_protocol::McpAuthStatus::Unsupported,
-            },
-        ];
-
-        let (tools, resources, resource_templates, auth_statuses) =
-            mcp_inventory_maps_from_statuses(statuses);
-        let mut resource_names = resources.keys().cloned().collect::<Vec<_>>();
-        resource_names.sort();
-        let mut template_names = resource_templates.keys().cloned().collect::<Vec<_>>();
-        template_names.sort();
-
-        assert_eq!(
-            tools.keys().cloned().collect::<Vec<_>>(),
-            vec!["mcp__docs__list".to_string()]
-        );
-        assert_eq!(resource_names, vec!["disabled", "docs"]);
-        assert_eq!(template_names, vec!["disabled", "docs"]);
-        assert_eq!(
-            auth_statuses.get("disabled"),
-            Some(&McpAuthStatus::Unsupported)
-        );
-    }
-
     #[tokio::test]
     async fn mcp_inventory_omits_thread_id_for_closed_agent_thread() {
         let mut app = make_test_app().await;
         let thread_id = ThreadId::new();
-        app.active_thread_id = Some(thread_id);
-        app.agent_navigation.upsert(
+        app.bind_thread_view(Some(thread_id));
+        app.threads.agent_navigation.upsert(
             thread_id, /*agent_nickname*/ None, /*agent_role*/ None,
             /*is_closed*/ false,
         );
@@ -1745,7 +1653,7 @@ mod tests {
             Some(thread_id)
         );
 
-        app.agent_navigation.mark_closed(thread_id);
+        app.threads.agent_navigation.mark_closed(thread_id);
 
         assert_eq!(app.mcp_inventory_request_thread_id(Some(thread_id)), None);
     }

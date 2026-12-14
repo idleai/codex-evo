@@ -1569,24 +1569,10 @@ async fn login_amazon_bedrock_rejects_non_bedrock_provider_override_without_chan
     assert_eq!(load_file_auth(codex_home.path())?, expected_auth);
     assert_eq!(read_config_toml(codex_home.path())?, expected_config);
 
-    let maybe_completed = timeout(
-        Duration::from_millis(500),
-        mcp.read_stream_until_notification_message("account/login/completed"),
-    )
-    .await;
-    assert!(
-        maybe_completed.is_err(),
-        "account/login/completed should not be emitted when the provider is overridden"
-    );
-    let maybe_updated = timeout(
-        Duration::from_millis(500),
-        mcp.read_stream_until_notification_message("account/updated"),
-    )
-    .await;
-    assert!(
-        maybe_updated.is_err(),
-        "account/updated should not be emitted when the provider is overridden"
-    );
+    mcp.assert_no_notification("account/login/completed", Duration::from_millis(500))
+        .await?;
+    mcp.assert_no_notification("account/updated", Duration::from_millis(500))
+        .await?;
 
     Ok(())
 }
@@ -2317,15 +2303,8 @@ async fn login_account_chatgpt_device_code_returns_error_when_disabled() -> Resu
         err.error.message
     );
 
-    let maybe_completed = timeout(
-        Duration::from_millis(500),
-        mcp.read_stream_until_notification_message("account/login/completed"),
-    )
-    .await;
-    assert!(
-        maybe_completed.is_err(),
-        "account/login/completed should not be emitted when device code start fails"
-    );
+    mcp.assert_no_notification("account/login/completed", Duration::from_millis(500))
+        .await?;
     assert!(
         !codex_home.path().join("auth.json").exists(),
         "auth.json should not be created when device code start fails"
@@ -2769,15 +2748,8 @@ async fn login_account_chatgpt_device_code_failure_notifies_without_account_upda
         payload.error
     );
 
-    let maybe_updated = timeout(
-        Duration::from_millis(500),
-        mcp.read_stream_until_notification_message("account/updated"),
-    )
-    .await;
-    assert!(
-        maybe_updated.is_err(),
-        "account/updated should not be emitted when device code login fails"
-    );
+    mcp.assert_no_notification("account/updated", Duration::from_millis(500))
+        .await?;
     assert!(
         !codex_home.path().join("auth.json").exists(),
         "auth.json should not be created when device code login fails"
@@ -2846,15 +2818,8 @@ async fn login_account_chatgpt_device_code_can_be_cancelled() -> Result<()> {
         "expected a non-empty error on device code cancel"
     );
 
-    let maybe_updated = timeout(
-        Duration::from_millis(500),
-        mcp.read_stream_until_notification_message("account/updated"),
-    )
-    .await;
-    assert!(
-        maybe_updated.is_err(),
-        "account/updated should not be emitted when device code login is cancelled"
-    );
+    mcp.assert_no_notification("account/updated", Duration::from_millis(500))
+        .await?;
     assert!(
         !codex_home.path().join("auth.json").exists(),
         "auth.json should not be created when device code login is cancelled"
@@ -2911,15 +2876,8 @@ async fn login_account_chatgpt_start_can_be_cancelled() -> Result<()> {
         "expected a non-empty error on cancel"
     );
 
-    let maybe_updated = timeout(
-        Duration::from_millis(500),
-        mcp.read_stream_until_notification_message("account/updated"),
-    )
-    .await;
-    assert!(
-        maybe_updated.is_err(),
-        "account/updated should not be emitted when login is cancelled"
-    );
+    mcp.assert_no_notification("account/updated", Duration::from_millis(500))
+        .await?;
     Ok(())
 }
 

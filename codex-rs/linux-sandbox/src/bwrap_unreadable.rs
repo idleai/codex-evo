@@ -4,7 +4,6 @@ use std::collections::BTreeSet;
 use std::path::Path;
 use std::path::PathBuf;
 
-use codex_protocol::error::CodexErr;
 use codex_protocol::error::Result;
 
 use super::BwrapArgs;
@@ -14,7 +13,6 @@ use super::append_empty_file_bind_data_args;
 use super::append_missing_empty_file_bind_data_args;
 use super::append_mount_target_parent_dir_args;
 use super::find_first_non_existent_component;
-use super::first_writable_symlink_component_in_path;
 use super::is_within_allowed_write_paths;
 use super::path_depth;
 use super::path_to_string;
@@ -26,22 +24,7 @@ pub(super) fn append_unreadable_root_args(
     allowed_read_only_paths: &[PathBuf],
     daemon_directories: &BTreeSet<PathBuf>,
 ) -> Result<()> {
-    if let Some(symlink) =
-        first_writable_symlink_component_in_path(unreadable_root, allowed_write_paths)
-    {
-        /*
-         * Deny-read masks must fail closed when the protected path crosses a
-         * symlink that remains writable to the sandboxed process. Resolving and
-         * masking the symlink's current target is a TOCTTOU snapshot: bwrap would
-         * protect the old target while the logical path could later point
-         * somewhere else.
-         */
-        return Err(CodexErr::Fatal(format!(
-            "cannot enforce sandbox deny-read path {} because it crosses writable symlink {}",
-            unreadable_root.display(),
-            symlink.display()
-        )));
-    }
+    super::validate_unreadable_root(unreadable_root, allowed_write_paths)?;
 
     if !unreadable_root.exists() {
         if let Some(first_missing_component) = find_first_non_existent_component(unreadable_root)

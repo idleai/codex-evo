@@ -120,14 +120,20 @@ fn portable_response_item_turns(items: &[RolloutItem]) -> Vec<PortableTurn> {
 
     for item in items {
         match item {
-            RolloutItem::EventMsg(EventMsg::TurnStarted(event)) => {
+            RolloutItem::EventMsg {
+                event: EventMsg::TurnStarted(event),
+                ..
+            } => {
                 if let Some(turn) = current.take() {
                     turns.push(turn);
                 }
                 started_at = event.started_at;
                 active_turn_id = Some(event.turn_id.clone());
             }
-            RolloutItem::EventMsg(EventMsg::TurnComplete(event)) => {
+            RolloutItem::EventMsg {
+                event: EventMsg::TurnComplete(event),
+                ..
+            } => {
                 if let Some(mut turn) = current.take() {
                     turn.completed_at = event.completed_at;
                     turn.duration_ms = event.duration_ms;
@@ -189,7 +195,7 @@ fn portable_response_item_turns(items: &[RolloutItem]) -> Vec<PortableTurn> {
                     _ => {}
                 }
             }
-            RolloutItem::EventMsg(_)
+            RolloutItem::EventMsg { .. }
             | RolloutItem::DynamicToolsUpdated { .. }
             | RolloutItem::Compacted(_)
             | RolloutItem::TokenUsageRecord(_)
@@ -289,6 +295,7 @@ fn portable_rollout_items(turn: PortableTurn) -> Vec<RolloutItem> {
         RolloutItem::EventMsg(EventMsg::TurnStarted(TurnStartedEvent {
             turn_attribution: None,
             turn_id: id.clone(),
+            client_turn_id: None,
             root_turn_id: None,
             trace_id: None,
             started_at,
@@ -309,6 +316,7 @@ fn portable_rollout_items(turn: PortableTurn) -> Vec<RolloutItem> {
     }
     items.push(RolloutItem::EventMsg(EventMsg::TurnComplete(
         TurnCompleteEvent {
+            client_turn_id: None,
             root_turn_id: None,
             turn_id: id,
             last_agent_message: None,

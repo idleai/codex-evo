@@ -31,12 +31,13 @@ async fn usage_notice_preserves_composer_geometry_on_recovery() -> Result<()> {
         let (mut app, mut events, _ops) = crate::app::tests::make_test_app_with_channels().await;
         app.local_settings.tui.show_tooltips = !running;
         app.local_settings.tui.animations = false;
+        let tui = app.local_settings.tui.clone();
         app.chat_widget.apply_config_preference(
             crate::config_panel::ConfigPreference::Toggle {
                 setting: crate::config_panel::ConfigToggle::Animations,
                 enabled: false,
             },
-            &app.local_settings.tui,
+            &tui,
         );
         app.transcript_cells
             .push(Arc::new(crate::history_cell::PlainHistoryCell::new(
@@ -54,6 +55,7 @@ async fn usage_notice_preserves_composer_geometry_on_recovery() -> Result<()> {
                     thread_id: ThreadId::new().to_string(),
                     turn: Turn {
                         id: "turn".into(),
+                        client_turn_id: None,
                         root_turn_id: None,
                         items_view: TurnItemsView::Full,
                         items: Vec::new(),
@@ -69,8 +71,7 @@ async fn usage_notice_preserves_composer_geometry_on_recovery() -> Result<()> {
             assert!(app.chat_widget.is_user_turn_pending_or_running());
             if queued {
                 app.keymap.chat.edit_queued_message = vec![crate::key_hint::shift(KeyCode::Left)];
-                app.chat_widget
-                    .apply_keymap_update(Default::default(), &app.keymap);
+                app.update_chat_keymap(Default::default());
                 app.chat_widget
                     .apply_external_edit("queued follow-up".into());
                 app.chat_widget
@@ -147,7 +148,7 @@ async fn usage_notice_yields_to_interactions_and_blocking_banners() {
     assert_eq!(app.composer_hint(/*width*/ 80), None);
     app.transcript_view = Default::default();
     assert_eq!(app.composer_hint(/*width*/ 80), notice);
-    app.chat_widget.open_warnings(&app.transcript_cells);
+    app.open_warnings();
     assert_eq!(app.composer_hint(/*width*/ 80), None);
     app.chat_widget.handle_key_event(KeyCode::Esc.into());
     assert_eq!(app.composer_hint(/*width*/ 80), notice);
@@ -195,14 +196,12 @@ async fn escape_closes_shortcut_help_before_transcript_backtracking() -> Result<
             .collect(),
     ))];
     app.render_owned_transcript(&mut tui, Size::new(/*width*/ 80, /*height*/ 24))?;
-    app.transcript_view
-        .scroll(&app.transcript_cells, /*rows*/ -20);
+    app.scroll_transcript(/*rows*/ -20);
     let area = Rect::new(
         /*x*/ 0, /*y*/ 0, /*width*/ 80, /*height*/ 8,
     );
     let mut before = ratatui::buffer::Buffer::empty(area);
-    app.transcript_view
-        .render(area, &mut before, &app.transcript_cells);
+    app.render_transcript(area, &mut before);
     let escape = KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE);
     let toggle = KeyEvent::new(KeyCode::Char('?'), KeyModifiers::NONE);
     assert!(app.should_handle_backtrack_esc(escape));
@@ -219,8 +218,7 @@ async fn escape_closes_shortcut_help_before_transcript_backtracking() -> Result<
     assert!(!app.transcript_view.is_following());
     assert!(app.should_handle_backtrack_esc(escape));
     let mut after = ratatui::buffer::Buffer::empty(area);
-    app.transcript_view
-        .render(area, &mut after, &app.transcript_cells);
+    app.render_transcript(area, &mut after);
     assert_eq!(after, before);
 
     // Search and selection replace the help footer and keep their own first Escape.

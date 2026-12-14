@@ -12,6 +12,8 @@ use std::path::Path;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::Mutex;
+use std::sync::atomic::AtomicBool;
+use std::sync::atomic::Ordering;
 
 use chrono::SecondsFormat;
 use codex_protocol::RolloutId;
@@ -147,6 +149,8 @@ enum RolloutCmd {
 /// Observable state for the background rollout writer task.
 #[derive(Default)]
 struct RolloutWriterTask {
+    /// Only the recorder that creates the rollout can publish its first metadata line.
+    creation_meta_flushed: Option<AtomicBool>,
     handle: Mutex<Option<JoinHandle<()>>>,
     terminal_failure: Mutex<Option<Arc<IoError>>>,
 }
@@ -494,39 +498,6 @@ impl RolloutRecorder {
             ThreadListRepairMode::ScanAndRepair,
             search_term,
             include_attached_threads,
-        )
-        .await
-    }
-
-    #[allow(clippy::too_many_arguments)]
-    pub async fn list_archived_threads_from_state_db(
-        state_db_ctx: Option<StateDbHandle>,
-        config: &impl RolloutConfigView,
-        page_size: usize,
-        cursor: Option<&Cursor>,
-        sort_key: ThreadSortKey,
-        sort_direction: SortDirection,
-        allowed_sources: &[SessionSource],
-        model_providers: Option<&[String]>,
-        cwd_filters: Option<&[PathBuf]>,
-        default_provider: &str,
-        search_term: Option<&str>,
-    ) -> std::io::Result<ThreadsPage> {
-        Self::list_threads_with_db_fallback(
-            state_db_ctx,
-            config,
-            page_size,
-            cursor,
-            sort_key,
-            sort_direction,
-            allowed_sources,
-            model_providers,
-            cwd_filters,
-            default_provider,
-            ThreadListArchiveFilter::Archived,
-            ThreadListRepairMode::StateDbOnly,
-            search_term,
-            /*include_attached_threads*/ false,
         )
         .await
     }
@@ -932,7 +903,7 @@ impl RolloutRecorder {
     ) -> std::io::Result<Self> {
         // Clone the cwd for the spawned task to collect git info asynchronously.
         let cwd = config.cwd().to_path_buf();
-        let state = match params {
+        let mut state = match params {
             RolloutRecorderParams::Create {
                 session_id,
                 conversation_id,
@@ -957,8 +928,6 @@ impl RolloutRecorder {
                 subagent_history_start_ordinal,
                 initial_window_id,
             } => {
-                let ordinal_state =
-                    RolloutOrdinalState::for_new_rollout(history_mode, history_base);
                 let (path, started_at) =
                     precompute_new_rollout_path(config, conversation_id, rollout_id_override)?;
 
@@ -979,7 +948,7 @@ impl RolloutRecorder {
                         .filter(|_| forked_from_id.is_some()),
                     parent_thread_id,
                     timestamp,
-                    cwd: cwd.clone(),
+                    cwd,
                     runtime_workspace_roots,
                     originator,
                     account_scoped,
@@ -1007,24 +976,13 @@ impl RolloutRecorder {
                     context_window: initial_window_id.map(SessionContextWindow::new),
                 };
 
-                RolloutWriterState {
-                    writer: None,
-                    deferred_creation: true,
-                    pending_items: Vec::new(),
-                    realtime_sync_pending: false,
-                    #[cfg(unix)]
-                    directories_to_sync: Vec::new(),
-                    meta: Some(session_meta),
-                    cwd: cwd.clone(),
-                    rollout_path: path,
-                    ordinal_state,
-                    last_logged_error: None,
-                }
+                RolloutWriterState::deferred(path, session_meta)
             }
             RolloutRecorderParams::Resume { path } => {
                 let (path, file, ordinal_state) =
                     open_rollout_for_append(path.as_path(), writer_lock.clone()).await?;
                 RolloutWriterState {
+                    writer_task: Arc::default(),
                     writer: Some(JsonlWriter { file }),
                     deferred_creation: false,
                     pending_items: Vec::new(),
@@ -1032,7 +990,7 @@ impl RolloutRecorder {
                     #[cfg(unix)]
                     directories_to_sync: rollout_directories_to_sync(&path)?,
                     meta: None,
-                    cwd: cwd.clone(),
+                    cwd,
                     rollout_path: path,
                     ordinal_state,
                     last_logged_error: None,
@@ -1040,6 +998,7 @@ impl RolloutRecorder {
             }
         };
         let rollout_path = state.rollout_path.clone();
+        let writer_task = Arc::clone(&state.writer_task);
 
         // A reasonably-sized bounded channel. If the buffer fills up the send
         // future will yield, which is fine – we only need to ensure we do not
@@ -1048,24 +1007,21 @@ impl RolloutRecorder {
         // Spawn a Tokio task that owns the file handle and performs async
         // writes. Using `tokio::fs::File` keeps everything on the async I/O
         // driver instead of blocking the runtime.
-        let writer_task = Arc::new(RolloutWriterTask::default());
-        let writer_task_for_spawn = Arc::clone(&writer_task);
-        let rollout_path_for_spawn = rollout_path.clone();
         let handle = tokio::task::spawn(async move {
             // Keep ownership through queued writes, then release it even when stopped
             // recorder clones still hold the task's completion state.
             let _writer_lock = writer_lock;
-            let result = rollout_writer(state, rx).await;
+            let result = rollout_writer(&mut state, rx).await;
             if let Err(err) = result {
                 // This is the terminal background-task failure path. Normal I/O failures stay inside
                 // `rollout_writer`, are reported through command acks, and leave items buffered for retry.
                 error!(
                     "rollout writer task failed for {}: {err}; error_kind={:?}; raw_os_error={:?}",
-                    rollout_path_for_spawn.display(),
+                    state.rollout_path.display(),
                     err.kind(),
                     err.raw_os_error()
                 );
-                writer_task_for_spawn.mark_failed(&err);
+                state.writer_task.mark_failed(&err);
             }
         });
         writer_task.set_handle(handle);
@@ -1081,11 +1037,24 @@ impl RolloutRecorder {
         self.rollout_path.as_path()
     }
 
+    /// Whether this recorder created the rollout and flushed its first metadata line.
+    pub fn has_flushed_creation_meta(&self) -> bool {
+        self.writer_task
+            .creation_meta_flushed
+            .as_ref()
+            .is_some_and(|flushed| flushed.load(Ordering::Acquire))
+    }
+
     /// Reads the creation metadata while this writer still defers its rollout file.
     ///
     /// The writer orders this read with persistence. Resumed or already materialized rollouts
     /// return `None`, so callers must keep using their durable metadata.
     pub async fn unpersisted_session_meta(&self) -> std::io::Result<Option<SessionMeta>> {
+        // File creation precedes the first flushed line. Only bypass the writer once
+        // readers can access that line without queuing behind later transcript writes.
+        if self.writer_task.creation_meta_flushed.is_none() || self.has_flushed_creation_meta() {
+            return Ok(None);
+        }
         let (ack, result) = oneshot::channel();
         self.tx
             .send(RolloutCmd::ReadUnpersistedSessionMeta { ack })
@@ -1768,6 +1737,7 @@ fn refresh_rollout_modified_time(file: &File) -> std::io::Result<()> {
 /// queue only after it is written successfully. I/O failures drop the file handle but keep the
 /// unwritten suffix so the next barrier can reopen the file and retry.
 struct RolloutWriterState {
+    writer_task: Arc<RolloutWriterTask>,
     writer: Option<JsonlWriter>,
     /// True until a newly created rollout is first materialized.
     deferred_creation: bool,
@@ -1785,6 +1755,29 @@ struct RolloutWriterState {
 }
 
 impl RolloutWriterState {
+    fn deferred(rollout_path: PathBuf, meta: SessionMeta) -> Self {
+        Self {
+            writer_task: Arc::new(RolloutWriterTask {
+                creation_meta_flushed: Some(AtomicBool::new(false)),
+                ..Default::default()
+            }),
+            writer: None,
+            deferred_creation: true,
+            pending_items: Vec::new(),
+            realtime_sync_pending: false,
+            #[cfg(unix)]
+            directories_to_sync: Vec::new(),
+            cwd: meta.cwd.clone(),
+            ordinal_state: RolloutOrdinalState::for_new_rollout(
+                meta.history_mode,
+                meta.history_base,
+            ),
+            meta: Some(meta),
+            rollout_path,
+            last_logged_error: None,
+        }
+    }
+
     fn add_items(&mut self, items: Vec<RolloutItem>) {
         self.realtime_sync_pending |= items
             .iter()
@@ -1908,6 +1901,9 @@ impl RolloutWriterState {
         )
         .await?;
         self.meta = None;
+        if let Some(flushed) = &self.writer_task.creation_meta_flushed {
+            flushed.store(true, Ordering::Release);
+        }
         Ok(())
     }
 
@@ -1956,7 +1952,7 @@ impl RolloutWriterState {
 }
 
 async fn rollout_writer(
-    mut state: RolloutWriterState,
+    state: &mut RolloutWriterState,
     mut rx: mpsc::Receiver<RolloutCmd>,
 ) -> std::io::Result<()> {
     // Process rollout commands
@@ -2238,7 +2234,7 @@ async fn resume_candidate_matches_cwd(
             | RolloutItem::TokenUsageRecord(_)
             | RolloutItem::RetainedContext(_)
             | RolloutItem::SecurityRiskScore(_)
-            | RolloutItem::EventMsg(_) => None,
+            | RolloutItem::EventMsg { .. } => None,
         })
     {
         return cwd_matches(latest_turn_context_cwd.as_path(), cwd);

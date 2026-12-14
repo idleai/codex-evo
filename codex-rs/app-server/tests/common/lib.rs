@@ -13,7 +13,9 @@ mod rollout;
 mod rpc_delay;
 mod test_app_server;
 
+pub use analytics_server::mount_backend_analytics_events;
 pub use analytics_server::start_analytics_events_server;
+pub use analytics_server::wait_for_plugin_analytics_payload;
 pub use app_server_package::stage_app_server_package;
 pub use auth_fixtures::ChatGptAuthFixture;
 pub use auth_fixtures::ChatGptIdTokenClaims;

@@ -145,7 +145,6 @@ async fn windows_remote_paths_survive_start_turn_resume_fork_and_reconnect() -> 
                 None,
                 None,
                 TurnPermissionsOverride::Preserve,
-                &remote_config.workspace_roots,
                 "test-model".into(),
                 None,
                 None,
@@ -175,7 +174,10 @@ async fn windows_remote_paths_survive_start_turn_resume_fork_and_reconnect() -> 
         server
             .resolve_server_request(request_id, json!({"decision": "accept"}))
             .await?;
-        let local_settings = LocalSettings::from(&remote_config);
+        let local_settings = LocalSettings::from_layers(
+            &remote_config.codex_home,
+            &remote_config.config_layer_stack,
+        )?;
         let resumed = server
             .resume_thread(
                 &local_settings,

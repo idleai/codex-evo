@@ -34,6 +34,7 @@ fn turn_started(turn_id: &str) -> RolloutItem {
     RolloutItem::EventMsg(EventMsg::TurnStarted(TurnStartedEvent {
         turn_attribution: None,
         turn_id: turn_id.to_string(),
+        client_turn_id: None,
         root_turn_id: None,
         trace_id: None,
         started_at: Some(10),
@@ -44,6 +45,7 @@ fn turn_started(turn_id: &str) -> RolloutItem {
 
 fn turn_completed(turn_id: &str) -> RolloutItem {
     RolloutItem::EventMsg(EventMsg::TurnComplete(TurnCompleteEvent {
+        client_turn_id: None,
         root_turn_id: None,
         turn_id: turn_id.to_string(),
         last_agent_message: None,
@@ -174,7 +176,7 @@ fn repeated_handoff_keeps_inherited_portable_turns_before_new_native_turns() {
     ]);
     assert!(matches!(
         &inherited[0],
-        RolloutItem::EventMsg(EventMsg::TurnStarted(event))
+        RolloutItem::EventMsg { event: EventMsg::TurnStarted(event), .. }
             if event.turn_id.starts_with(PORTABLE_TURN_ID_PREFIX)
     ));
 

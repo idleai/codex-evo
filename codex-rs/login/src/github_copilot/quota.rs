@@ -9,6 +9,7 @@ use codex_protocol::protocol::CreditsSnapshot;
 use codex_protocol::protocol::RateLimitSnapshot;
 use codex_protocol::protocol::RateLimitWindow;
 use codex_protocol::protocol::SpendControlLimitSnapshot;
+use codex_protocol::protocol::SpendControlUnit;
 use serde::Deserialize;
 
 use super::GITHUB_COPILOT_ENTITLEMENT_URL;
@@ -173,6 +174,7 @@ impl EntitlementQuota {
             .zip(secondary.as_ref().or(primary.as_ref()))
             .and_then(|((used, limit), window)| {
                 Some(SpendControlLimitSnapshot {
+                    unit: SpendControlUnit::Credit,
                     used: used.to_string(),
                     limit: limit.to_string(),
                     remaining_percent: (100.0 - window.used_percent).round() as i32,

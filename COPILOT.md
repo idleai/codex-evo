@@ -2,8 +2,8 @@
 
 `idle/github-copilot-auth` layers direct GitHub Copilot authentication and
 service isolation onto the Idle fork. The current build is
-`0.172.0+copilot.6`, based on upstream stable `rust-v0.172.0`
-(`3d86e43b075adeba2193ec5c22ac92f55afd82e6`). It supports the combined Copilot/local
+`0.177.4+copilot.6`, based on upstream stable `rust-v0.177.4`
+(`50c90d2e9294930c2a5ee77eb106498f1e2a096e`). It supports the combined Copilot/local
 model picker and native Unix clients connecting to Windows app servers.
 
 The idle profile picker, named/default subagent profiles, portable handoffs,

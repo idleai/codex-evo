@@ -32,14 +32,15 @@ let settings = OtelSettings {
     environment: "dev".to_string(),
     service_name: "codex-cli".to_string(),
     service_version: env!("CARGO_PKG_VERSION").to_string(),
-    codex_home: std::path::PathBuf::from("/tmp"),
     exporter: OtelExporter::OtlpHttp {
+        auth: None,
         endpoint: "https://otlp.example.com".to_string(),
         headers: std::collections::HashMap::new(),
         protocol: OtelHttpProtocol::Binary,
         tls: None,
     },
     trace_exporter: OtelExporter::OtlpHttp {
+        auth: None,
         endpoint: "https://otlp.example.com".to_string(),
         headers: std::collections::HashMap::new(),
         protocol: OtelHttpProtocol::Binary,
@@ -207,6 +208,7 @@ let metrics = MetricsClient::new(MetricsConfig::otlp(
     "codex-cli",
     env!("CARGO_PKG_VERSION"),
     OtelExporter::OtlpHttp {
+        auth: None,
         endpoint: "https://otel.example.com/v1/metrics".to_string(),
         headers: std::collections::HashMap::from([(
             "authorization".to_string(),
