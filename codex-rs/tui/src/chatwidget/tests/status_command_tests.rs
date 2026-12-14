@@ -41,9 +41,7 @@ async fn github_copilot_status_refreshes_only_for_the_active_provider() {
     assert!(!chat.has_chatgpt_account());
     assert!(chat.rate_limit_refresh_interval().is_some());
     chat.dispatch_command(SlashCommand::Status);
-    let Ok(AppEvent::InsertHistoryCell(card)) = events.try_recv() else {
-        panic!("expected status card")
-    };
+    let card = report(&chat);
     let Ok(AppEvent::RefreshRateLimits {
         origin: RateLimitRefreshOrigin::StatusCommand { request_id },
     }) = events.try_recv()
@@ -55,7 +53,7 @@ async fn github_copilot_status_refreshes_only_for_the_active_provider() {
     quota.limit_name = Some("Copilot credits".into());
     quota.secondary = None;
     chat.finish_status_rate_limit_refresh(request_id, vec![quota]);
-    let rendered = lines_to_single_string(&card.display_lines(100));
+    let rendered = card.copy_text();
     assert!(rendered.contains("Copilot credits:"), "{rendered}");
     assert!(rendered.contains("83% left"), "{rendered}");
     assert!(!rendered.contains("chatgpt.com"));

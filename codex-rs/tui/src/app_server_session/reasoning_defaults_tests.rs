@@ -41,7 +41,7 @@ async fn reasoning_defaults_cases(model_default: ReasoningSummary) -> Result<()>
         (
             "",
             json!("detailed"),
-            json!(null),
+            concurrent.clone(),
             ThreadParamsMode::Embedded,
         ),
         (
@@ -53,7 +53,7 @@ async fn reasoning_defaults_cases(model_default: ReasoningSummary) -> Result<()>
         (
             "[features]\nconcurrent_reasoning_summaries = true",
             json!("detailed"),
-            json!({"reasoning_summary_delivery": "sequential_cutoff"}),
+            concurrent.clone(),
             ThreadParamsMode::Embedded,
         ),
         (
@@ -71,19 +71,19 @@ async fn reasoning_defaults_cases(model_default: ReasoningSummary) -> Result<()>
         (
             "model_reasoning_summary = 'concise'",
             json!("concise"),
-            json!(null),
+            concurrent.clone(),
             ThreadParamsMode::Embedded,
         ),
         (
             "model_reasoning_summary = 'auto'",
             json!("auto"),
-            json!(null),
+            concurrent.clone(),
             ThreadParamsMode::Embedded,
         ),
         (
             "model_verbosity = 'high'\nweb_search = 'live'",
             json!("detailed"),
-            json!(null),
+            concurrent.clone(),
             ThreadParamsMode::Remote,
         ),
         (
@@ -318,7 +318,7 @@ supports_websockets = true
             .config
             .as_ref()
             .and_then(|config| config.get("model_reasoning_summary")),
-        None,
+        Some(&json!("detailed")),
     );
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
     let endpoint = crate::resolve_remote_addr(&format!("ws://{}", listener.local_addr()?))?;
@@ -330,7 +330,12 @@ supports_websockets = true
                 continue;
             };
             let mut reply = match request.method.as_str() {
-                "initialize" => json!({"result": {"userAgent": "daemon-test/1.0"}}),
+                "initialize" => json!({"result": {
+                    "userAgent": "daemon-test/1.0",
+                    "codexHome": std::env::temp_dir(),
+                    "platformFamily": std::env::consts::FAMILY,
+                    "platformOs": std::env::consts::OS,
+                }}),
                 "thread/start" => json!({"error": {"code": -32603, "message": "recorded"}}),
                 method => panic!("unexpected request: {method}"),
             };
@@ -351,7 +356,7 @@ supports_websockets = true
     let daemon_params = daemon.await??.expect("thread/start params");
     assert_eq!(
         daemon_params["config"]["model_reasoning_summary"],
-        json!(null)
+        json!("detailed")
     );
     daemon_session.shutdown().await?;
     let mut app_server = crate::start_embedded_app_server_for_picker(&config).await?;
@@ -361,7 +366,7 @@ supports_websockets = true
         websocket.wait_for_request(/*connection_index*/ 0, /*request_index*/ 0),
     )
     .await?;
-    assert_eq!(warmup.body_json()["reasoning"]["summary"], "auto");
+    assert_eq!(warmup.body_json()["reasoning"]["summary"], "detailed");
     app_server
         .turn_start(
             started.session.thread_id,
@@ -396,7 +401,7 @@ supports_websockets = true
             first["reasoning"]["summary"].clone(),
             first["previous_response_id"].clone()
         ),
-        (json!("auto"), json!("warmup")),
+        (json!("detailed"), json!("warmup")),
     );
     app_server.shutdown().await?;
     websocket.shutdown().await;

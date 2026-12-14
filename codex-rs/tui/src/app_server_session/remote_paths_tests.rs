@@ -240,7 +240,10 @@ async fn windows_remote_paths_survive_start_turn_resume_fork_and_reconnect() -> 
             Value::Null,
             "turns must not replace server roots with local client paths"
         );
-        assert_eq!(turn["params"]["cwd"], cwd);
+        assert!(
+            turn["params"]["cwd"].is_null(),
+            "a turn must preserve the server's selected working directory and environments"
+        );
         assert!(
             turn["params"]["sandboxPolicy"].is_null(),
             "the server retains execution permissions"

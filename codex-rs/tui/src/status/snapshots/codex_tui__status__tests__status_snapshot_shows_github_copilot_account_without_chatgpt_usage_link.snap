@@ -2,8 +2,6 @@
 source: tui/src/status/tests.rs
 expression: sanitized
 ---
-/status
-
   >_ Idle Codex (v0.0.0)
 
   Model:        gpt-5.1-codex (reasoning none, summaries detailed)
