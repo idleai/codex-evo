@@ -41,6 +41,7 @@ async fn load_config_rejects_missing_agent_role_config_file() -> std::io::Result
             enabled: None,
             max_concurrent_threads_per_session: None,
             max_depth: None,
+            default_subagent_profile: None,
             default_subagent_model: None,
             default_subagent_reasoning_effort: None,
             job_max_runtime_seconds: None,

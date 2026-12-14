@@ -3535,9 +3535,8 @@ async fn guardian_review_session_config_uses_explicit_provider_catalog_limits_fo
     provider.supports_websockets = true;
     provider.request_max_retries = Some(4);
     provider.stream_max_retries = Some(5);
-    let model = auth
-        .model_provider(provider.clone())
-        .approval_review_preferred_model();
+    let review_provider = auth.model_provider(provider.clone());
+    let model = review_provider.approval_review_preferred_model();
 
     let mut guardian_model = turn.model_info().model.as_ref().clone();
     guardian_model.slug = model.to_owned();
