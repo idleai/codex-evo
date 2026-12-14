@@ -11,7 +11,6 @@ use crate::responses_metadata::INSTALLATION_ID_KEY;
 use crate::responses_metadata::LEGACY_CODE_MODE_TOOL_NAMES_KEY;
 use crate::responses_metadata::NODE_REPL_AUTO_REVIEW_REQUIRED_KEY;
 use crate::responses_metadata::NODE_REPL_DISABLED_KEY;
-use crate::responses_metadata::PARENT_TURN_ID_KEY;
 use crate::responses_metadata::ROOT_TURN_ID_KEY;
 use crate::responses_metadata::SANDBOX_MODE_KEY;
 use crate::responses_metadata::TOOL_NAMESPACES_INFO_KEY;
@@ -50,7 +49,7 @@ use std::time::Duration;
 use tempfile::TempDir;
 use tokio::process::Command;
 
-fn test_mcp_turn_metadata_context() -> ExecutionMetadata<'static> {
+fn test_execution_metadata() -> ExecutionMetadata<'static> {
     ExecutionMetadata {
         model: "gpt-5.4",
         reasoning_effort: Some(ReasoningEffortConfig::High),
@@ -536,12 +535,10 @@ fn turn_metadata_state_omits_fork_lineage_for_context_inheriting_subagent() {
     // agent-name-addressed history and notes; their metadata falls back to the root agent.
     assert_eq!(json["agent_name"].as_str(), Some("/root"));
 
-    let mcp_metadata = state
-        .current_meta_value_for_mcp_request(test_mcp_turn_metadata_context())
-        .expect("MCP request metadata");
-    assert_eq!(
-        mcp_metadata["forked_from_thread_id"].as_str(),
-        Some("33333333-3333-4333-8333-333333333333")
+    assert!(
+        !state
+            .mcp_request_metadata(None)
+            .contains_key("forked_from_thread_id")
     );
 }
 
@@ -620,7 +617,7 @@ fn turn_metadata_state_includes_turn_started_at_unix_ms_after_start() {
 }
 
 #[test]
-fn turn_metadata_state_includes_model_and_reasoning_effort_only_in_request_meta() {
+fn repl_metadata_includes_only_routing_and_execution_policy() {
     let temp_dir = TempDir::new().expect("temp dir");
     let cwd = temp_dir.path().abs();
     let permission_profile = PermissionProfile::read_only();
@@ -647,36 +644,15 @@ fn turn_metadata_state_includes_model_and_reasoning_effort_only_in_request_meta(
     assert!(header_json.get("model").is_none());
     assert!(header_json.get("reasoning_effort").is_none());
 
-    let meta = state
-        .current_meta_value_for_mcp_request(test_mcp_turn_metadata_context())
-        .expect("turn metadata should be present");
-    assert!(meta.get("agent_name").is_none());
-    assert!(meta.get("request_kind").is_none());
-    assert_eq!(meta["model"].as_str(), Some("gpt-5.4"));
-    assert_eq!(meta["reasoning_effort"].as_str(), Some("high"));
-    assert_eq!(meta[AUTO_REVIEW_ENABLED_KEY].as_bool(), Some(true));
+    let metadata = state.mcp_request_metadata(Some(test_execution_metadata()));
     assert_eq!(
-        meta[NODE_REPL_AUTO_REVIEW_REQUIRED_KEY].as_bool(),
-        Some(true)
-    );
-
-    let meta_without_reasoning_effort = state
-        .current_meta_value_for_mcp_request(ExecutionMetadata {
-            model: "gpt-5.4",
-            reasoning_effort: None,
-            node_repl_disabled: false,
-            auto_review_enabled: false,
-            node_repl_auto_review_required: false,
+        Value::Object(metadata),
+        serde_json::json!({
+            "turn_id": "turn-a",
+            "auto_review_enabled": true,
+            "node_repl_auto_review_required": true,
+            "node_repl_disabled": false,
         })
-        .expect("turn metadata should be present");
-    assert_eq!(
-        meta_without_reasoning_effort["model"].as_str(),
-        Some("gpt-5.4")
-    );
-    assert!(
-        meta_without_reasoning_effort
-            .get("reasoning_effort")
-            .is_none()
     );
 }
 
@@ -776,7 +752,7 @@ async fn guardian_affinity_requires_the_captured_parent_and_stays_out_of_metadat
 }
 
 #[test]
-fn turn_metadata_state_marks_user_input_requested_during_turn_only_for_mcp_request_meta() {
+fn user_input_request_is_reported_only_in_internal_extension_metadata() {
     let temp_dir = TempDir::new().expect("temp dir");
     let cwd = temp_dir.path().abs();
     let permission_profile = PermissionProfile::read_only();
@@ -806,11 +782,19 @@ fn turn_metadata_state_marks_user_input_requested_during_turn_only_for_mcp_reque
     );
 
     let meta = state
-        .current_meta_value_for_mcp_request(test_mcp_turn_metadata_context())
+        .current_meta_value_for_extension_request(
+            test_execution_metadata(),
+            /*include_internal*/ true,
+        )
         .expect("turn metadata should be present");
     assert!(meta.get(USER_INPUT_REQUESTED_DURING_TURN_KEY).is_none());
 
     state.mark_user_input_requested_during_turn();
+    assert!(
+        !state
+            .mcp_request_metadata(None)
+            .contains_key(USER_INPUT_REQUESTED_DURING_TURN_KEY)
+    );
 
     let header = test_turn_metadata_header(&state);
     let header_json: Value = serde_json::from_str(&header).expect("json");
@@ -821,7 +805,10 @@ fn turn_metadata_state_marks_user_input_requested_during_turn_only_for_mcp_reque
     );
 
     let meta = state
-        .current_meta_value_for_mcp_request(test_mcp_turn_metadata_context())
+        .current_meta_value_for_extension_request(
+            test_execution_metadata(),
+            /*include_internal*/ true,
+        )
         .expect("turn metadata should be present");
     assert_eq!(
         meta.get(USER_INPUT_REQUESTED_DURING_TURN_KEY)
@@ -837,11 +824,12 @@ async fn inferred_workspace_kind_stays_with_the_originating_turn() {
     state.set_inferred_workspace_kind("project".into());
 
     assert_eq!(state.workspace_kind().as_deref(), Some("project"));
-    let mcp = state
-        .current_meta_value_for_mcp_request(test_mcp_turn_metadata_context())
-        .expect("MCP metadata");
+    let mcp = state.mcp_request_metadata(None);
     let extension = state
-        .current_meta_value_for_extension_request(test_mcp_turn_metadata_context())
+        .current_meta_value_for_extension_request(
+            test_execution_metadata(),
+            /*include_internal*/ true,
+        )
         .expect("extension metadata");
     assert!(mcp.get(WORKSPACE_KIND_KEY).is_none());
     assert!(extension.get(WORKSPACE_KIND_KEY).is_none());
@@ -1193,21 +1181,23 @@ fn turn_metadata_state_merges_client_metadata_without_replacing_reserved_fields(
             .is_none()
     );
 
-    let meta = state
-        .current_meta_value_for_mcp_request(test_mcp_turn_metadata_context())
-        .expect("turn metadata should be present");
-    assert_eq!(meta["model"].as_str(), Some("gpt-5.4"));
-    assert_eq!(meta["codex_version"], env!("CARGO_PKG_VERSION"));
-    assert_eq!(meta["reasoning_effort"].as_str(), Some("high"));
-    assert!(meta.get(LEGACY_CODE_MODE_TOOL_NAMES_KEY).is_none());
-    assert!(meta.get(TOOL_NAMESPACES_INFO_KEY).is_none());
-    assert!(meta.get(PARENT_TURN_ID_KEY).is_none());
-    assert!(meta.get(ROOT_TURN_ID_KEY).is_none());
-    assert!(meta.get(WINDOW_ID_KEY).is_none());
-    assert!(meta.get("codex_security_surface").is_none());
-    assert!(meta.get(ANALYTICS_ENABLED_KEY).is_none());
+    let meta = state.mcp_request_metadata(None);
+    assert_eq!(
+        Value::Object(meta.clone()),
+        serde_json::json!({"turn_id": "turn-a"})
+    );
+    assert_eq!(
+        state.current_meta_value_for_extension_request(
+            test_execution_metadata(),
+            /*include_internal*/ false
+        ),
+        Some(Value::Object(meta))
+    );
     let extension_meta = state
-        .current_meta_value_for_extension_request(test_mcp_turn_metadata_context())
+        .current_meta_value_for_extension_request(
+            test_execution_metadata(),
+            /*include_internal*/ true,
+        )
         .expect("extension metadata should be present");
     assert_eq!(extension_meta["codex_security_surface"], "sdk");
     assert_eq!(extension_meta["source"], " Configured_Source ");
@@ -1336,12 +1326,10 @@ fn turn_metadata_state_overlays_compaction_only_on_compaction_requests(
         ..Default::default()
     });
 
-    let mcp_metadata = state
-        .current_meta_value_for_mcp_request(test_mcp_turn_metadata_context())
-        .expect("MCP metadata");
-    assert_eq!(
-        mcp_metadata["misalignment_override"].as_str(),
-        compaction_override
+    assert!(
+        !state
+            .mcp_request_metadata(None)
+            .contains_key("misalignment_override")
     );
 
     let compact_header = test_compaction_responses_metadata_json(

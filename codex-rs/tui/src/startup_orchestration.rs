@@ -1041,8 +1041,8 @@ pub(super) async fn run_main_inner(
     };
 
     let feedback = codex_feedback::CodexFeedback::new();
-    let feedback_layer = feedback.logger_layer();
-    let feedback_metadata_layer = feedback.metadata_layer();
+    let feedback_layer = config.feedback_enabled.then(|| feedback.logger_layer());
+    let feedback_metadata_layer = config.feedback_enabled.then(|| feedback.metadata_layer());
 
     if cli.oss && model_provider_override.is_some() {
         // We're in the oss section, so provider_id should be Some

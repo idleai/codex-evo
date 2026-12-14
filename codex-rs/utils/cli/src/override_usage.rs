@@ -29,7 +29,7 @@ impl OverrideUsage {
         sole_exclusion: &'static str,
         mut counter: impl FnMut(&str, &[(&str, &str)]),
     ) {
-        if analytics_enabled == Some(false) || self.keys.is_empty() {
+        if analytics_enabled != Some(true) || self.keys.is_empty() {
             return;
         }
         let tags = [

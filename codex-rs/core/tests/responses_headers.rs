@@ -98,7 +98,7 @@ async fn responses_stream_includes_subagent_header_on_review() {
         project_id: None,
         location: None,
         credential_file: None,
-        include_internal_metadata: false,
+        include_internal_metadata: true,
         supports_namespace_tools: None,
         supports_codex_agent_messages: None,
     };
@@ -251,7 +251,7 @@ async fn responses_stream_includes_subagent_header_on_other() {
         project_id: None,
         location: None,
         credential_file: None,
-        include_internal_metadata: false,
+        include_internal_metadata: true,
         supports_namespace_tools: None,
         supports_codex_agent_messages: None,
     };

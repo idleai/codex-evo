@@ -239,9 +239,14 @@ async fn to_extension_call<'a>(
     let codex_turn_metadata = invocation
         .turn
         .turn_metadata_state
-        .current_meta_value_for_extension_request(ExecutionMetadata::from_settings(
-            &invocation.step_context.settings,
-        ))
+        .current_meta_value_for_extension_request(
+            ExecutionMetadata::from_settings(settings),
+            invocation
+                .turn
+                .config
+                .model_provider
+                .include_internal_metadata,
+        )
         .and_then(|metadata| to_ascii_json_string(&metadata).ok());
     ExtensionToolCall {
         turn_id: invocation.turn.sub_id.clone(),

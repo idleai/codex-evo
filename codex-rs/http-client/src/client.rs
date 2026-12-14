@@ -172,7 +172,8 @@ impl TransportClient {
         mut request: reqwest::Request,
     ) -> Result<reqwest::Response, reqwest::Error> {
         apply_default_headers(request.headers_mut(), &self.default_headers);
-        request.headers_mut().extend(trace_headers());
+        let trace = trace_headers(request.url());
+        request.headers_mut().extend(trace);
         self.inner.execute(request).await
     }
 
@@ -234,8 +235,11 @@ impl<'a> Injector for HeaderMapInjector<'a> {
     }
 }
 
-pub(crate) fn trace_headers() -> HeaderMap {
+fn trace_headers(url: &url::Url) -> HeaderMap {
     let mut headers = HeaderMap::new();
+    if !crate::is_openai_api_url(url.as_str()) {
+        return headers;
+    }
     global::get_text_map_propagator(|prop| {
         prop.inject_context(
             &Span::current().context(),
@@ -273,7 +277,10 @@ mod tests {
         let _entered = span.enter();
         let span_context = span.context().span().span_context().clone();
 
-        let headers = trace_headers();
+        let external = url::Url::parse("https://api.githubcopilot.com/responses").unwrap();
+        assert!(trace_headers(&external).is_empty());
+        let internal = url::Url::parse("https://api.openai.com/v1/responses").unwrap();
+        let headers = trace_headers(&internal);
 
         let extractor = HeaderMapExtractor(&headers);
         let extracted = TraceContextPropagator::new().extract(&extractor);

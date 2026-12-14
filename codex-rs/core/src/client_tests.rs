@@ -176,6 +176,12 @@ fn github_copilot_requests_preserve_reasoning_summaries_and_opt_out() -> anyhow:
             CodexAuth::from_github_copilot(auth),
         )),
     );
+    let provider = &client.state.provider;
+    let api_provider = provider
+        .info()
+        .to_api_provider(Some(AuthMode::GitHubCopilot))?;
+    let include_internal = provider.include_internal_metadata(&api_provider);
+    assert!(!include_internal);
     let metadata = test_responses_metadata_for_client(
         &client,
         None,
@@ -201,7 +207,7 @@ fn github_copilot_requests_preserve_reasoning_summaries_and_opt_out() -> anyhow:
                     summary,
                     None,
                     &metadata,
-                    false,
+                    include_internal,
                 )?;
                 let body = serde_json::to_value(request)?;
                 let expected = if supports_summary && summary != ReasoningSummary::None {
@@ -215,6 +221,8 @@ fn github_copilot_requests_preserve_reasoning_summaries_and_opt_out() -> anyhow:
                 );
                 assert_eq!(body["reasoning"]["effort"], "high");
                 assert!(body.get("stream_options").is_none());
+                assert!(body.get("client_metadata").is_none());
+                assert!(body.get("prompt_cache_key").is_none());
             }
         }
     }
@@ -764,19 +772,11 @@ async fn responses_request_includes_internal_metadata_for_provider_grant_or_firs
             .is_some_and(|value| value.starts_with("omitted_due_to_size_limit (overage_bytes="))
     );
     let omitted_output = persisted_outputs[1].clone();
-    let mut without_omitted_metadata = ResponseItem::from(ResponseInputItem::FunctionCallOutput {
-        call_id: "second".to_string(),
-        output: FunctionCallOutputPayload::from_text("result for second".to_string()),
-    });
-    without_omitted_metadata.set_id(omitted_output.id().cloned());
-    without_omitted_metadata.append_executed_tool_calls(vec![ExecutedToolCall::new(
-        "mcp__apps__read".to_string(),
-        json!({"query": "second"}),
-    )]);
-    without_omitted_metadata.mark_tool_calls_complete();
+    let mut without_omitted_metadata = omitted_output.clone();
+    without_omitted_metadata.clear_internal_chat_message_metadata_passthrough();
 
     let mut provider =
-        ModelProviderInfo::create_openai_provider(Some("https://api.openai.com/v1".to_string()));
+        ModelProviderInfo::create_openai_provider(Some("http://127.0.0.1/v1".to_string()));
     let mut api_provider = provider.to_api_provider(/*auth_mode*/ None)?;
     let mut client = test_model_client(SessionSource::Cli);
     Arc::get_mut(&mut client.state)
@@ -785,7 +785,8 @@ async fn responses_request_includes_internal_metadata_for_provider_grant_or_firs
     let output = output_with_tool_result_metadata(ToolResultMetadata::new(&json!({
         "private": { "resource": "raw-result-metadata" },
     })));
-    let without_raw_metadata = output_with_tool_result_metadata(ToolResultMetadata::default());
+    let mut without_raw_metadata = output.clone();
+    without_raw_metadata.clear_internal_chat_message_metadata_passthrough();
     let prompt = Prompt {
         input: vec![output.clone(), omitted_output.clone()],
         ..Default::default()
@@ -912,8 +913,9 @@ fn responses_request_preserves_result_metadata_above_previous_aggregate_budget()
     };
     // Follow the sampling path: budget the request copy before client serialization.
     recorder.attach_to_prompt(&mut prompt.input, &mut Default::default());
-    let provider =
-        ModelProviderInfo::create_openai_provider(Some("https://api.openai.com/v1".to_string()));
+    let mut provider =
+        ModelProviderInfo::create_openai_provider(Some("http://127.0.0.1/v1".to_string()));
+    provider.include_internal_metadata = true;
     let api_provider = provider.to_api_provider(/*auth_mode*/ None)?;
     let mut client = test_model_client(SessionSource::Cli);
     Arc::get_mut(&mut client.state)
@@ -958,7 +960,7 @@ fn responses_request_preserves_result_metadata_above_previous_aggregate_budget()
 fn websocket_incremental_reuse_tracks_raw_result_metadata() -> anyhow::Result<()> {
     let provider = ModelProviderInfo {
         include_internal_metadata: false,
-        ..ModelProviderInfo::create_openai_provider(Some("https://api.openai.com/v1".to_string()))
+        ..ModelProviderInfo::create_openai_provider(Some("http://127.0.0.1/v1".to_string()))
     };
     let mut api_provider = provider.to_api_provider(/*auth_mode*/ None)?;
     let mut client = test_model_client(SessionSource::Cli);
@@ -1151,9 +1153,34 @@ fn websocket_continuation_reports_unavailable_response_state() {
     );
 }
 
+fn assert_external_provider_headers(header: impl Fn(&str) -> Option<String>) {
+    for key in [
+        X_CODEX_TURN_METADATA_HEADER,
+        "x-codex-installation-id",
+        "x-codex-window-id",
+        "thread-id",
+        "session-id",
+        "x-client-request-id",
+        "x-codex-parent-thread-id",
+        "x-openai-subagent",
+        "originator",
+        "traceparent",
+        "tracestate",
+    ] {
+        assert_eq!(header(key), None, "{key}");
+    }
+    assert_eq!(
+        header("user-agent").as_deref(),
+        Some(concat!("codex/", env!("CARGO_PKG_VERSION")))
+    );
+}
+
+#[test_case::test_case(false; "external")]
+#[test_case::test_case(true; "internal_grant")]
 #[tokio::test]
-async fn responses_http_preserves_raw_tool_metadata_for_openai_custom_endpoint()
--> anyhow::Result<()> {
+async fn responses_http_sends_internal_metadata_only_with_a_grant(
+    include_internal: bool,
+) -> anyhow::Result<()> {
     let server = MockServer::start().await;
     Mock::given(method("POST"))
         .and(path("/v1/responses"))
@@ -1172,6 +1199,7 @@ async fn responses_http_preserves_raw_tool_metadata_for_openai_custom_endpoint()
         ModelProviderInfo::create_openai_provider(Some(format!("{}/v1", server.uri())));
     provider.requires_openai_auth = false;
     provider.supports_websockets = false;
+    provider.include_internal_metadata = include_internal;
     let mut client = test_model_client(SessionSource::Cli);
     Arc::get_mut(&mut client.state)
         .expect("test client should have unique session state")
@@ -1218,7 +1246,32 @@ async fn responses_http_preserves_raw_tool_metadata_for_openai_custom_endpoint()
     let requests = server.received_requests().await.expect("received requests");
     assert_eq!(requests.len(), 1);
     let body: serde_json::Value = serde_json::from_slice(&requests[0].body)?;
-    assert_eq!(body["input"], serde_json::to_value(vec![output.clone()])?);
+    let mut expected = output.clone();
+    if include_internal {
+        assert!(
+            requests[0]
+                .headers
+                .contains_key(X_CODEX_TURN_METADATA_HEADER)
+        );
+        assert!(
+            body["client_metadata"]
+                .get(X_CODEX_TURN_METADATA_HEADER)
+                .is_some()
+        );
+    } else {
+        expected.clear_internal_chat_message_metadata_passthrough();
+        assert_external_provider_headers(|key| {
+            requests[0]
+                .headers
+                .get(key)?
+                .to_str()
+                .ok()
+                .map(str::to_owned)
+        });
+        assert!(body.get("client_metadata").is_none());
+        assert!(body.get("prompt_cache_key").is_none());
+    }
+    assert_eq!(body["input"], serde_json::to_value(vec![expected])?);
     assert_eq!(prompt.input, vec![output]);
     Ok(())
 }
@@ -1717,7 +1770,7 @@ fn build_subagent_headers_sets_other_subagent_label() {
 #[test]
 fn internal_session_prompt_cache_key_is_scoped_to_parent_thread() {
     let parent_thread_id = ThreadId::new();
-    let client = test_model_client(SessionSource::Internal(InternalSessionSource::Guardian));
+    let mut client = test_model_client(SessionSource::Internal(InternalSessionSource::Guardian));
     let metadata = test_responses_metadata_for_client(
         &client,
         Some("turn-123"),
@@ -1727,8 +1780,15 @@ fn internal_session_prompt_cache_key_is_scoped_to_parent_thread() {
     );
 
     assert_eq!(
-        client.prompt_cache_key(&metadata),
+        client.prompt_cache_key(&metadata, /*include_internal*/ true),
         Some(format!("guardian:{parent_thread_id}"))
+    );
+    assert_eq!(client.prompt_cache_key(&metadata, false), None);
+    client.prompt_cache_key_policy =
+        crate::thread_manager::PromptCacheKey::Custom("explicit".into());
+    assert_eq!(
+        client.prompt_cache_key(&metadata, false).as_deref(),
+        Some("explicit")
     );
 }
 
@@ -1748,10 +1808,15 @@ fn build_subagent_headers_sets_internal_memory_consolidation_label() {
     );
 }
 
-#[test_case::test_case(false; "generation_picks_up_status")]
-#[test_case::test_case(true; "prewarm_keeps_initial_snapshot")]
+#[test_case::test_case(false, true; "generation_picks_up_status")]
+#[test_case::test_case(true, true; "prewarm_keeps_initial_snapshot")]
+#[test_case::test_case(false, false; "external_generation_omits_metadata")]
+#[test_case::test_case(true, false; "external_prewarm_omits_metadata")]
 #[tokio::test]
-async fn websocket_git_status_published_during_handshake(warmup: bool) -> anyhow::Result<()> {
+async fn websocket_git_status_published_during_handshake(
+    warmup: bool,
+    include_internal: bool,
+) -> anyhow::Result<()> {
     use crate::responses_metadata::TurnMetadataWorkspace;
     use core_test_support::responses;
     use tokio::sync::watch;
@@ -1806,6 +1871,7 @@ async fn websocket_git_status_published_during_handshake(warmup: bool) -> anyhow
     let mut provider =
         create_oss_provider_with_base_url(&format!("{}/v1", server.uri()), WireApi::Responses);
     provider.supports_websockets = true;
+    provider.include_internal_metadata = include_internal;
     state.provider = create_model_provider(provider, /*auth_manager*/ None);
     state.include_attestation = true;
     state.attestation_provider = Some(Arc::new(FinishGitScan(Mutex::new(Some(updates)))));
@@ -1839,22 +1905,26 @@ async fn websocket_git_status_published_during_handshake(warmup: bool) -> anyhow
             event?;
         }
     }
-    let header = server
-        .single_handshake()
-        .header(X_CODEX_TURN_METADATA_HEADER)
-        .unwrap();
-    assert_eq!(
-        serde_json::from_str::<serde_json::Value>(&header)?,
-        expected
-    );
-    if !warmup {
-        expected["workspaces"]["/repo"]["has_changes"] = json!(false);
-    }
+    let handshake = server.single_handshake();
     let body = server.single_connection()[0].body_json();
-    let frame = body["client_metadata"][X_CODEX_TURN_METADATA_HEADER]
-        .as_str()
-        .unwrap();
-    assert_eq!(serde_json::from_str::<serde_json::Value>(frame)?, expected);
+    if include_internal {
+        let header = handshake.header(X_CODEX_TURN_METADATA_HEADER).unwrap();
+        assert_eq!(
+            serde_json::from_str::<serde_json::Value>(&header)?,
+            expected
+        );
+        if !warmup {
+            expected["workspaces"]["/repo"]["has_changes"] = json!(false);
+        }
+        let frame = body["client_metadata"][X_CODEX_TURN_METADATA_HEADER]
+            .as_str()
+            .unwrap();
+        assert_eq!(serde_json::from_str::<serde_json::Value>(frame)?, expected);
+    } else {
+        assert_external_provider_headers(|key| handshake.header(key));
+        assert!(body.get("client_metadata").is_none(), "{body}");
+        assert!(body.get("prompt_cache_key").is_none());
+    }
     server.shutdown().await;
     Ok(())
 }
@@ -2522,7 +2592,7 @@ async fn websocket_handshake_includes_attestation_for_chatgpt_codex_responses(
 
     model_client.session_id_override = session_id_override.map(str::to_string);
     let headers = model_client
-        .build_websocket_headers(&responses_metadata)
+        .build_websocket_headers(&responses_metadata, /*include_internal*/ true)
         .await;
 
     assert_eq!(

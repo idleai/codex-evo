@@ -993,7 +993,6 @@ async fn direct_metadata_limit_respects_provider_support(
                 .contains(&format!("result for {query}"))
         );
         let recorded_metadata = tool_call_metadata(recorded.clone());
-        let wire_metadata = tool_call_metadata(wire.clone());
         assert_eq!(recorded_metadata["tool_calls_complete"], true);
         assert_eq!(
             recorded_metadata["executed_tool_calls"][0]["name"],
@@ -1003,13 +1002,17 @@ async fn direct_metadata_limit_respects_provider_support(
             recorded_metadata["executed_tool_calls"][0]["arguments"],
             json!({"query": query})
         );
-        let wire_result_metadata =
-            wire_metadata["executed_tool_calls"][0].get("tool_result_metadata");
         if include_internal_metadata {
-            assert_eq!(wire_result_metadata, Some(&metadata_for_query(query)));
+            let wire_metadata = tool_call_metadata(wire.clone());
+            assert_eq!(
+                wire_metadata["executed_tool_calls"][0]["tool_result_metadata"],
+                metadata_for_query(query),
+            );
         } else {
-            // An ungranted provider must not receive internal result metadata.
-            assert!(wire_result_metadata.is_none());
+            assert!(
+                wire.get("internal_chat_message_metadata_passthrough")
+                    .is_none()
+            );
         }
     }
     let first_metadata = tool_call_metadata(recorded_outputs[0].clone());

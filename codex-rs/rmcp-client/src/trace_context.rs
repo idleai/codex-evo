@@ -52,6 +52,10 @@ impl McpRequestTrace {
 }
 
 pub(crate) fn current_w3c_trace_context() -> Option<W3cTraceContext> {
+    // Keep process and app-server trace identifiers local in the isolated distribution.
+    if !codex_http_client::OPENAI_SERVICES_ENABLED {
+        return None;
+    }
     codex_otel::current_span_w3c_trace_context().or_else(|| McpRequestTrace::current().trace)
 }
 

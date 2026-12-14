@@ -265,10 +265,7 @@ pub fn create_client_for_route(
 ) -> Result<HttpClient, BuildRouteAwareHttpClientError> {
     let legacy_fallback = redirect_policy == ClientRedirectPolicy::Default
         || !http_client_factory.protects_sensitive_headers();
-    let builder = match redirect_policy {
-        ClientRedirectPolicy::Default => default_http_client_builder(),
-        ClientRedirectPolicy::Reject => default_http_client_builder().without_redirects(),
-    };
+    let builder = http_client_builder_for_route(route_class, redirect_policy);
     create_client_for_route_with_builder(
         http_client_factory,
         request_url,
@@ -346,10 +343,7 @@ pub async fn create_client_for_route_async(
         http_client_factory,
         request_url,
         route_class,
-        move || match redirect_policy {
-            ClientRedirectPolicy::Default => default_http_client_builder(),
-            ClientRedirectPolicy::Reject => default_http_client_builder().without_redirects(),
-        },
+        move || http_client_builder_for_route(route_class, redirect_policy),
         legacy_fallback,
     )
     .await
@@ -365,7 +359,10 @@ pub async fn create_client_for_route_without_request_logging_async(
         http_client_factory,
         request_url,
         route_class,
-        || default_http_client_builder().without_request_logging(),
+        move || {
+            http_client_builder_for_route(route_class, ClientRedirectPolicy::Default)
+                .without_request_logging()
+        },
         /*legacy_fallback*/ true,
     )
     .await
@@ -418,22 +415,17 @@ pub async fn create_transport_for_routes_async(
             http_client_factory.outbound_proxy_policy(),
             OutboundProxyPolicy::ReqwestDefault
         );
+        let builder = http_client_builder_for_route(route_class, redirect_policy);
         if redirect_policy == ClientRedirectPolicy::Default
             && !http_client_factory.network_policy().is_managed()
             && !http_client_factory.protects_sensitive_headers()
             && (transport_default_proxy || sandboxed)
         {
-            return ReqwestTransport::from_http_client(create_client());
+            return ReqwestTransport::from_http_client(build_default_client(builder));
         }
 
-        let mut pool = RouteAwareClientPool::with_builder(
-            http_client_factory,
-            route_class,
-            match redirect_policy {
-                ClientRedirectPolicy::Default => default_http_client_builder(),
-                ClientRedirectPolicy::Reject => default_http_client_builder().without_redirects(),
-            },
-        );
+        let mut pool =
+            RouteAwareClientPool::with_builder(http_client_factory, route_class, builder);
         if sandboxed {
             pool = match redirect_policy {
                 ClientRedirectPolicy::Default => {
@@ -454,6 +446,21 @@ fn default_http_client_builder() -> HttpClientBuilder {
     HttpClientBuilder::new()
         .default_headers(default_headers())
         .with_chatgpt_cloudflare_cookie_store()
+}
+
+fn http_client_builder_for_route(
+    route: ClientRouteClass,
+    redirect: ClientRedirectPolicy,
+) -> HttpClientBuilder {
+    let builder = if route == ClientRouteClass::Api && !codex_http_client::OPENAI_SERVICES_ENABLED {
+        HttpClientBuilder::new().default_headers(external_provider_headers())
+    } else {
+        default_http_client_builder()
+    };
+    match redirect {
+        ClientRedirectPolicy::Default => builder,
+        ClientRedirectPolicy::Reject => builder.without_redirects(),
+    }
 }
 
 // These legacy constructors intentionally preserve the infallible behavior of `create_client`.
@@ -488,6 +495,14 @@ pub(crate) fn create_default_auth_client(
         ClientRouteClass::Auth,
         ClientRedirectPolicy::Default,
     )
+}
+
+/// External model services receive a product/version user agent without local client details.
+pub fn external_provider_headers() -> HeaderMap {
+    HeaderMap::from_iter([(
+        USER_AGENT,
+        HeaderValue::from_static(concat!("codex/", env!("CARGO_PKG_VERSION"))),
+    )])
 }
 
 pub fn default_headers() -> HeaderMap {

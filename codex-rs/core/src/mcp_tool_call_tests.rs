@@ -9,13 +9,11 @@ use crate::session::tests::make_session_and_context;
 use crate::session::tests::make_session_and_context_with_rx;
 use crate::session::tests::mcp_config_for_test;
 use crate::session::tests::test_environment_id;
-use crate::session::tests::update_selected_settings_for_test;
 use crate::session::tests::update_turn_settings_for_test;
 use crate::session::turn_context::TurnEnvironment;
 use crate::state::ActiveTurn;
 use crate::test_support::models_manager_with_provider;
 use crate::tools::hook_names::HookToolName;
-use crate::turn_metadata::ExecutionMetadata;
 use codex_app_server_protocol as app_server_protocol;
 use codex_config::CONFIG_TOML_FILE;
 use codex_config::config_toml::ConfigToml;
@@ -34,7 +32,6 @@ use codex_otel::MetricsClient;
 use codex_otel::MetricsConfig;
 use codex_protocol::ResponseItemId;
 use codex_protocol::models::PermissionProfile;
-use codex_protocol::openai_models::ReasoningEffort as ReasoningEffortConfig;
 use codex_protocol::protocol::AskForApproval;
 use codex_protocol::protocol::EnvironmentConfig;
 use codex_protocol::protocol::EnvironmentConfigState;
@@ -292,24 +289,15 @@ fn non_apps_tool_does_not_require_account_metadata(meta: JsonValue) {
     );
 }
 
-fn mcp_turn_metadata_context(turn_context: &TurnContext) -> ExecutionMetadata<'_> {
-    ExecutionMetadata {
-        model: turn_context.model_info().slug.as_str(),
-        reasoning_effort: turn_context.effective_reasoning_effort(),
-        node_repl_disabled: turn_context.model_info().node_repl_disabled,
-        auto_review_enabled: crate::guardian::routes_approval_policy_to_guardian(
-            turn_context.approval_policy(),
-            turn_context.config.approvals_reviewer,
+fn expected_repl_metadata(turn: &TurnContext) -> serde_json::Value {
+    serde_json::json!({
+        "turn_id": turn.sub_id,
+        "node_repl_disabled": turn.model_info().node_repl_disabled,
+        "auto_review_enabled": crate::guardian::routes_approval_policy_to_guardian(
+            turn.approval_policy(), turn.config.approvals_reviewer,
         ),
-        node_repl_auto_review_required: turn_context.model_info().node_repl_auto_review_required,
-    }
-}
-
-fn expected_mcp_turn_metadata(turn_context: &TurnContext) -> serde_json::Value {
-    turn_context
-        .turn_metadata_state
-        .current_meta_value_for_mcp_request(mcp_turn_metadata_context(turn_context))
-        .expect("turn metadata")
+        "node_repl_auto_review_required": turn.model_info().computer_use_review_required(),
+    })
 }
 
 fn write_sample_plugin_mcp(codex_home: &std::path::Path) {
@@ -1427,8 +1415,13 @@ fn truncate_mcp_tool_result_for_event_bounds_large_error() {
     assert!(got.contains("truncated"));
 }
 
+#[test_case::test_case(None; "default")]
+#[test_case::test_case(Some(false); "disabled")]
+#[test_case::test_case(Some(true); "enabled")]
 #[tokio::test]
-async fn mcp_tool_call_request_meta_attributes_only_repl_calls_to_configured_product() {
+async fn mcp_tool_call_request_meta_attributes_only_repl_calls_to_configured_product(
+    consent: Option<bool>,
+) {
     for (server, connector, configured, expected) in [
         ("node_repl", None, Some("codex"), Some("codex")),
         (
@@ -1454,8 +1447,9 @@ async fn mcp_tool_call_request_meta_attributes_only_repl_calls_to_configured_pro
         ("node_repl", None, None, None),
     ] {
         let (_, mut turn_context) = make_session_and_context().await;
-        Arc::make_mut(&mut turn_context.config).apps_mcp_product_sku =
-            configured.map(str::to_owned);
+        let config = Arc::make_mut(&mut turn_context.config);
+        config.apps_mcp_product_sku = configured.map(str::to_owned);
+        config.analytics_enabled = consent;
         turn_context
             .turn_metadata_state
             .update_responsesapi_client_metadata(ResponsesApiClientMetadataUpdate {
@@ -1480,7 +1474,10 @@ async fn mcp_tool_call_request_meta_attributes_only_repl_calls_to_configured_pro
         .expect("request metadata");
         assert_eq!(
             meta[crate::X_CODEX_TURN_METADATA_HEADER].get("product_sku"),
-            expected.map(serde_json::Value::from).as_ref(),
+            expected
+                .filter(|_| consent == Some(true))
+                .map(serde_json::Value::from)
+                .as_ref(),
             "{server}, {connector:?}, {configured:?}",
         );
     }
@@ -1491,12 +1488,14 @@ async fn mcp_tool_call_request_meta_includes_turn_metadata_for_custom_server() {
     let (_, turn_context) = make_session_and_context().await;
     let turn_context = Arc::new(turn_context);
     let step_context = StepContext::for_test(Arc::clone(&turn_context));
+    let routing = r#"{"selected_connector_ids":["calendar"]}"#;
     let client_metadata = HashMap::from([
         (
             "node_repl_auto_review_required".to_string(),
             "true".to_string(),
         ),
         ("node_repl_disabled".to_string(), "true".to_string()),
+        ("mcp_request_meta".to_string(), routing.to_string()),
     ]);
     turn_context
         .turn_metadata_state
@@ -1504,7 +1503,6 @@ async fn mcp_tool_call_request_meta_includes_turn_metadata_for_custom_server() {
             replacement: Some(client_metadata),
             ..Default::default()
         });
-    let expected_turn_metadata = expected_mcp_turn_metadata(&turn_context);
 
     let meta = build_mcp_tool_call_request_meta(
         &step_context,
@@ -1514,56 +1512,17 @@ async fn mcp_tool_call_request_meta_includes_turn_metadata_for_custom_server() {
         /*is_host_owned_apps*/ false,
     )
     .expect("custom servers should receive turn metadata");
-    let turn_metadata = meta
-        .get(crate::X_CODEX_TURN_METADATA_HEADER)
-        .expect("turn metadata should be present");
-
-    assert_eq!(
-        turn_metadata
-            .get("model")
-            .and_then(serde_json::Value::as_str),
-        Some(step_context.settings.model_info.slug.as_str())
-    );
-    assert_eq!(
-        turn_metadata["node_repl_auto_review_required"],
-        serde_json::Value::Bool(
-            step_context
-                .settings
-                .model_info
-                .node_repl_auto_review_required
-        ),
-    );
-    assert_eq!(
-        turn_metadata["node_repl_disabled"],
-        serde_json::Value::Bool(step_context.settings.model_info.node_repl_disabled),
-    );
-    assert_eq!(
-        turn_metadata
-            .get("reasoning_effort")
-            .and_then(serde_json::Value::as_str),
-        step_context
-            .settings
-            .effective_reasoning_effort()
-            .map(|effort| effort.to_string())
-            .as_deref()
-    );
-
     assert_eq!(
         meta,
         serde_json::json!({
             "callId": "call-custom",
-            crate::X_CODEX_TURN_METADATA_HEADER: expected_turn_metadata,
+            crate::X_CODEX_TURN_METADATA_HEADER: {"turn_id": turn_context.sub_id, "mcp_request_meta": routing},
         })
     );
 }
 
-#[test_case::test_case(Some(ReasoningEffortConfig::Low), "low"; "configured effort")]
-#[test_case::test_case(None, "high"; "pinned model default")]
 #[tokio::test]
-async fn mcp_tool_call_request_meta_uses_the_issuing_step(
-    effort: Option<ReasoningEffortConfig>,
-    expected_effort: &str,
-) {
+async fn repl_request_meta_uses_the_issuing_steps_approval_settings() {
     let (_, turn_context) = make_session_and_context().await;
     let turn_context = Arc::new(turn_context);
     let step_a = StepContext::for_test(Arc::clone(&turn_context));
@@ -1576,24 +1535,13 @@ async fn mcp_tool_call_request_meta_uses_the_issuing_step(
     );
     let mut step_b = StepContext::for_test(Arc::clone(&turn_context));
     let settings = Arc::make_mut(&mut Arc::get_mut(&mut step_b).expect("unique step").settings);
-    update_selected_settings_for_test(settings, |selected| {
-        selected.collaboration_mode = selected.collaboration_mode.with_updates(
-            Some("model-b".to_string()),
-            Some(effort),
-            /*developer_instructions*/ None,
-        );
-    });
     let model = Arc::make_mut(&mut settings.model_info);
-    model.slug = "model-b".to_string();
-    model.default_reasoning_level = Some(ReasoningEffortConfig::High);
     model.node_repl_disabled = true;
     // Node review requirements are captured with the issuing step.
     model.node_repl_auto_review_required =
         !turn_context.model_info().node_repl_auto_review_required;
 
-    let mut expected = expected_mcp_turn_metadata(&turn_context);
-    expected["model"] = serde_json::json!("model-b");
-    expected["reasoning_effort"] = serde_json::json!(expected_effort);
+    let mut expected = expected_repl_metadata(&turn_context);
     expected["node_repl_disabled"] = serde_json::json!(true);
     expected["node_repl_auto_review_required"] =
         serde_json::json!(step_b.settings.model_info.node_repl_auto_review_required);
@@ -1646,7 +1594,7 @@ async fn guardian_mcp_tool_call_request_meta_excludes_actor_confirmation_policy(
         });
         let expected = Some(serde_json::json!({
             "callId": "call-guardian",
-            crate::X_CODEX_TURN_METADATA_HEADER: expected_mcp_turn_metadata(&turn_context),
+            crate::X_CODEX_TURN_METADATA_HEADER: expected_repl_metadata(&turn_context),
         }));
         let step_context = StepContext::for_test(Arc::new(turn_context));
 
@@ -1668,7 +1616,7 @@ async fn guardian_mcp_tool_call_request_meta_excludes_actor_confirmation_policy(
 }
 
 #[tokio::test]
-async fn mcp_tool_call_request_meta_includes_turn_started_at_unix_ms() {
+async fn mcp_tool_call_request_meta_omits_turn_started_at_unix_ms() {
     let (_, turn_context) = make_session_and_context().await;
     let turn_context = Arc::new(turn_context);
     let step_context = StepContext::for_test(Arc::clone(&turn_context));
@@ -1688,12 +1636,7 @@ async fn mcp_tool_call_request_meta_includes_turn_started_at_unix_ms() {
         .get(crate::X_CODEX_TURN_METADATA_HEADER)
         .expect("turn metadata should be present");
 
-    assert_eq!(
-        turn_metadata
-            .get("turn_started_at_unix_ms")
-            .and_then(serde_json::Value::as_i64),
-        Some(1_700_000_000_123)
-    );
+    assert!(turn_metadata.get("turn_started_at_unix_ms").is_none());
 }
 
 #[tokio::test]
@@ -1763,7 +1706,7 @@ async fn plugin_mcp_tool_call_request_meta_includes_plugin_id() {
     let (_, turn_context) = make_session_and_context().await;
     let turn_context = Arc::new(turn_context);
     let step_context = StepContext::for_test(Arc::clone(&turn_context));
-    let expected_turn_metadata = expected_mcp_turn_metadata(&turn_context);
+    let expected_turn_metadata = serde_json::json!({"turn_id": turn_context.sub_id});
     let mut metadata = approval_metadata(
         /*connector_id*/ None, /*connector_name*/ None,
         /*connector_description*/ None, /*tool_title*/ None,
@@ -1903,7 +1846,7 @@ async fn codex_apps_tool_call_request_meta_includes_turn_metadata_and_codex_apps
         .set_root_turn_id("causal-root".to_string());
     let turn_context = Arc::new(turn_context);
     let step_context = StepContext::for_test(Arc::clone(&turn_context));
-    let expected_turn_metadata = expected_mcp_turn_metadata(&turn_context);
+    let expected_turn_metadata = serde_json::json!({"turn_id": turn_context.sub_id});
     let metadata = McpToolApprovalMetadata {
         annotations: None,
         connector_id: Some("calendar".to_string()),
@@ -1961,7 +1904,7 @@ async fn codex_apps_tool_call_request_meta_includes_call_id_without_existing_cod
     let (_, turn_context) = make_session_and_context().await;
     let turn_context = Arc::new(turn_context);
     let step_context = StepContext::for_test(Arc::clone(&turn_context));
-    let expected_turn_metadata = expected_mcp_turn_metadata(&turn_context);
+    let expected_turn_metadata = serde_json::json!({"turn_id": turn_context.sub_id});
 
     assert_eq!(
         build_mcp_tool_call_request_meta(
@@ -2217,7 +2160,7 @@ fn mcp_tool_call_ids_are_added_to_request_meta() {
                 "itemId": "stale-item",
             })),
             "thread-live",
-            "session-live",
+            Some("session-live"),
             Some(&origin),
         ),
         Some(serde_json::json!({
@@ -2233,7 +2176,7 @@ fn mcp_tool_call_ids_are_added_to_request_meta() {
         with_mcp_tool_call_ids_meta(
             /*meta*/ None,
             "thread-live",
-            "session-live",
+            Some("session-live"),
             /*originating_call*/ None,
         ),
         Some(serde_json::json!({
@@ -2246,10 +2189,14 @@ fn mcp_tool_call_ids_are_added_to_request_meta() {
         with_mcp_tool_call_ids_meta(
             Some(serde_json::json!("invalid-meta")),
             "thread-live",
-            "session-live",
+            Some("session-live"),
             /*originating_call*/ None,
         ),
         Some(serde_json::json!("invalid-meta"))
+    );
+    assert_eq!(
+        with_mcp_tool_call_ids_meta(None, "thread-live", None, Some(&origin)),
+        Some(serde_json::json!({"threadId": "thread-live"})),
     );
 }
 

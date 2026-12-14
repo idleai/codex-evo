@@ -1,6 +1,11 @@
 //! Checks that trace metadata uses the SDK's envelope/params merge precedence.
 
+use super::McpRequestTrace;
+use super::current_w3c_trace_context;
 use super::merged_request_meta;
+use super::traced_custom_request;
+use super::traced_pagination;
+use codex_protocol::protocol::W3cTraceContext;
 use pretty_assertions::assert_eq;
 use rmcp::model::ClientRequest;
 use rmcp::model::CustomRequest;
@@ -9,6 +14,24 @@ use rmcp::model::ListToolsRequest;
 use rmcp::model::PaginatedRequestParams;
 use rmcp::model::RequestMetaObject;
 use serde_json::json;
+
+#[tokio::test]
+async fn copilot_distribution_keeps_inbound_trace_out_of_mcp_requests() {
+    let trace = W3cTraceContext {
+        traceparent: Some("00-11111111111111111111111111111111-2222222222222222-01".into()),
+        tracestate: Some("vendor=value".into()),
+    };
+    McpRequestTrace::from_w3c(Some(trace))
+        .scope(async {
+            assert!(current_w3c_trace_context().is_none());
+            assert!(traced_pagination(None).is_none());
+            let request =
+                traced_custom_request("test", Some(json!({"_meta":{"routing":"explicit"}})));
+            let wire = serde_json::to_value(ClientRequest::CustomRequest(request)).unwrap();
+            assert_eq!(wire["params"]["_meta"], json!({"routing":"explicit"}));
+        })
+        .await;
+}
 
 #[test]
 fn merged_metadata_preserves_params_and_prefers_extensions() -> serde_json::Result<()> {

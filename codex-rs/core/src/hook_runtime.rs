@@ -426,16 +426,13 @@ fn build_request_metadata(
     let settings = step_context
         .map(|step_context| step_context.settings.as_ref())
         .unwrap_or(turn_context.initial_settings.as_ref());
-    turn_context
+    let metadata = turn_context
         .turn_metadata_state
-        .current_meta_value_for_mcp_request(ExecutionMetadata::from_settings(settings))
-        .map(|turn_metadata| {
-            Map::from_iter([(
-                crate::X_CODEX_TURN_METADATA_HEADER.to_string(),
-                turn_metadata,
-            )])
-        })
-        .unwrap_or_default()
+        .mcp_request_metadata(Some(ExecutionMetadata::from_settings(settings)));
+    Map::from_iter([(
+        crate::X_CODEX_TURN_METADATA_HEADER.to_string(),
+        Value::Object(metadata),
+    )])
 }
 
 #[instrument(level = "trace", skip_all)]

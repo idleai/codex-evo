@@ -9,6 +9,8 @@ fn copilot_distribution_has_no_openai_fallback_or_direct_provider_routes() {
     ] {
         let provider = ModelProviderInfo::create_openai_provider(endpoint.map(str::to_owned));
         assert!(!provider.supports_codex_backend_routes());
+        assert!(!provider.include_internal_metadata);
+        assert!(provider.env_http_headers.is_none());
         for mode in [None, Some(AuthMode::ApiKey), Some(AuthMode::Chatgpt)] {
             assert!(provider.to_api_provider(mode).is_err());
         }

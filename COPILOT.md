@@ -154,6 +154,15 @@ server validates workspace and permission paths before execution.
 - GitHub credentials are not exposed as general-purpose Codex backend tokens.
   OpenAI internal request metadata and Codex-specific agent message items are
   not sent to the Copilot endpoint.
+- HTTP inference and WebSocket prewarm and generation omit the automatic Git
+  snapshot (absolute repository root, named remote URLs, HEAD hash, and dirty
+  flag), installation and session identifiers, and trace context. The selected
+  provider still receives the model input, which can include the working
+  directory in the environment context and file contents returned by tools.
+- Ordinary MCP calls carry thread, turn, and call IDs for routing. The Apps
+  and REPL runtimes can also receive IDs linking a call to its originating
+  item. MCP turn metadata omits the Git snapshot. Tools that negotiate sandbox
+  state can receive the execution directory and permissions they need.
 - Built-in OpenAI analytics, Statsig export, Sentry feedback delivery, and
   background turn-cost enrichment are disabled in this distribution.
 - OpenAI backend requests, plugin/catalog refreshes, announcement downloads,

@@ -286,27 +286,56 @@ impl TurnMetadataState {
         }
     }
 
-    pub(crate) fn current_meta_value_for_mcp_request(
+    pub(crate) fn mcp_request_metadata(
         &self,
-        execution: ExecutionMetadata<'_>,
-    ) -> Option<serde_json::Value> {
-        self.current_meta_value_for_tool_request(self.mcp_metadata_template(), execution)
+        repl_settings: Option<ExecutionMetadata<'_>>,
+    ) -> serde_json::Map<String, Value> {
+        let mut metadata = serde_json::Map::from_iter([(
+            "turn_id".to_string(),
+            Value::String(self.turn_id.clone()),
+        )]);
+        if let Some(settings) = repl_settings {
+            metadata.insert(
+                "auto_review_enabled".into(),
+                Value::Bool(settings.auto_review_enabled),
+            );
+            metadata.insert(
+                "node_repl_auto_review_required".into(),
+                Value::Bool(settings.node_repl_auto_review_required),
+            );
+            metadata.insert(
+                "node_repl_disabled".into(),
+                Value::Bool(settings.node_repl_disabled),
+            );
+        }
+        // A configured Responses-only key takes precedence over a client key of the same name.
+        let responses_only = self
+            .responses_api_metadata
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .contains_key("mcp_request_meta");
+        if !responses_only
+            && let Some(value) = self
+                .responsesapi_client_metadata
+                .read()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .get("mcp_request_meta")
+        {
+            metadata.insert("mcp_request_meta".into(), Value::String(value.clone()));
+        }
+        metadata
     }
 
     pub(crate) fn current_meta_value_for_extension_request(
         &self,
         execution: ExecutionMetadata<'_>,
+        include_internal: bool,
     ) -> Option<serde_json::Value> {
-        // Native extensions need configured Responses metadata for request attribution,
-        // which the MCP template omits for external servers.
-        self.current_meta_value_for_tool_request(self.responses_metadata_template(), execution)
-    }
-
-    fn current_meta_value_for_tool_request(
-        &self,
-        mut responses_metadata: CodexResponsesMetadata,
-        execution: ExecutionMetadata<'_>,
-    ) -> Option<serde_json::Value> {
+        // Native tools can forward this field in an HTTP header.
+        if !include_internal {
+            return Some(Value::Object(self.mcp_request_metadata(None)));
+        }
+        let mut responses_metadata = self.responses_metadata_template();
         if responses_metadata
             .extra
             .get("misalignment_override")
@@ -500,20 +529,6 @@ impl TurnMetadataState {
     }
 
     fn responses_metadata_template(&self) -> CodexResponsesMetadata {
-        let mut metadata = self.mcp_metadata_template();
-        if metadata.parent_thread_id.is_some() {
-            metadata.forked_from_thread_id = None;
-        }
-        metadata.extra.extend(
-            self.responses_api_metadata
-                .read()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .clone(),
-        );
-        metadata
-    }
-
-    fn mcp_metadata_template(&self) -> CodexResponsesMetadata {
         let mut extra = self
             .responsesapi_client_metadata
             .read()
@@ -527,14 +542,12 @@ impl TurnMetadataState {
             } else {
                 None
             };
-        for key in self
-            .responses_api_metadata
-            .read()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .keys()
-        {
-            extra.remove(key);
-        }
+        extra.extend(
+            self.responses_api_metadata
+                .read()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .clone(),
+        );
         let mut workspace_updates = self.workspace_updates();
         let workspaces = workspace_updates
             .as_mut()
@@ -544,7 +557,9 @@ impl TurnMetadataState {
             parent_response_id,
             turn_id: Some(self.turn_id.clone()),
             agent_name: Some(self.agent_name.clone()),
-            forked_from_thread_id: self.forked_from_thread_id,
+            forked_from_thread_id: self
+                .forked_from_thread_id
+                .filter(|_| self.parent_thread_id.is_none()),
             parent_thread_id: self.parent_thread_id,
             parent_turn_id: self.parent_turn_id.get().cloned(),
             root_turn_id: self.root_turn_id(),

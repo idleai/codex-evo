@@ -1250,18 +1250,9 @@ async fn executor_stop_hook_runs_after_attachment() -> Result<()> {
         call["params"]["arguments"]["turn_id"],
         response_body["client_metadata"]["turn_id"]
     );
-    assert_eq!(
-        json!({
-            "session_id": turn_metadata["session_id"],
-            "thread_id": turn_metadata["thread_id"],
-            "model": turn_metadata["model"],
-        }),
-        json!({
-            "session_id": call["params"]["arguments"]["session_id"],
-            "thread_id": fixture.test.session_configured.thread_id.to_string(),
-            "model": response_body["model"],
-        })
-    );
+    for key in ["session_id", "thread_id", "model", "workspaces"] {
+        assert!(turn_metadata.get(key).is_none());
+    }
     assert_eq!(
         call["params"]["_meta"]["threadId"],
         fixture.test.session_configured.thread_id.to_string()
@@ -1745,7 +1736,6 @@ async fn executor_browser_and_computer_use_cleanup_hooks_use_separate_mcp_routes
     }
     let browser_params = &calls[0]["params"];
     let response_body = fixture.responses.single_request().body_json();
-    let thread_id = fixture.test.session_configured.thread_id.to_string();
     assert_eq!(browser_params["name"], "browser.turn_ended");
     assert_eq!(browser_params["arguments"], json!({}));
     assert_eq!(browser_params["_meta"]["_codex_apps"], routing);
@@ -1754,9 +1744,8 @@ async fn executor_browser_and_computer_use_cleanup_hooks_use_separate_mcp_routes
         node_params["_meta"]["x-codex-turn-metadata"],
         *turn_metadata
     );
-    assert_eq!(turn_metadata["thread_id"], thread_id);
-    if hook_event == "SubagentStop" {
-        assert_eq!(turn_metadata["thread_source"], "subagent");
+    for key in ["thread_id", "thread_source", "workspaces"] {
+        assert!(turn_metadata.get(key).is_none());
     }
     assert_eq!(
         turn_metadata["turn_id"],

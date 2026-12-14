@@ -801,9 +801,15 @@ impl ModelClient {
     }
 
     /// The caller's policy controls the request body independently of the session-id header.
-    fn prompt_cache_key(&self, metadata: &CodexResponsesMetadata) -> Option<String> {
+    fn prompt_cache_key(
+        &self,
+        metadata: &CodexResponsesMetadata,
+        include_internal: bool,
+    ) -> Option<String> {
         match &self.prompt_cache_key_policy {
-            PromptCacheKey::SessionDerived => Some(self.session_derived_cache_key(metadata)),
+            PromptCacheKey::SessionDerived => {
+                include_internal.then(|| self.session_derived_cache_key(metadata))
+            }
             PromptCacheKey::Custom(key) => Some(key.clone()),
             PromptCacheKey::Omit => None,
         }
@@ -1346,15 +1352,14 @@ impl ModelClient {
             prefix.push(instructions);
         }
         input.splice(0..0, prefix);
-        if !model_info.use_responses_lite {
-            // Only RLite accepts per-content attribution until the Responses API schema expands.
-            for item in &mut input {
+        for item in &mut input {
+            if !include_internal || !model_info.use_responses_lite {
                 item.clear_content_item_metadata();
             }
-        }
-        if !is_openai {
-            for item in &mut input {
+            if !include_internal || !is_openai {
                 item.clear_internal_chat_message_metadata_passthrough();
+            }
+            if !is_openai {
                 if !matches!(
                     item,
                     ResponseItem::Reasoning { .. }
@@ -1404,15 +1409,6 @@ impl ModelClient {
             .filter(|tier| {
                 provider_allows_service_tier(self.state.provider.info(), model_info, tier)
             });
-        if !include_internal {
-            let captures_result_bodies = self.captures_result_bodies();
-            for item in &mut input {
-                item.clear_tool_result_metadata();
-                if captures_result_bodies {
-                    item.clear_tool_result_ids();
-                }
-            }
-        }
         // Project only the request copy. Reviewer history keeps native IDs for deduplication.
         if self.quotes_guardian_replies() {
             for item in &mut input {
@@ -1434,12 +1430,12 @@ impl ModelClient {
             stream_options,
             include,
             service_tier,
-            prompt_cache_key: self.prompt_cache_key(responses_metadata),
+            prompt_cache_key: self.prompt_cache_key(responses_metadata, include_internal),
             prompt_cache_options: prompt
                 .prompt_cache_ttl
                 .map(|ttl| codex_api::PromptCacheOptions { ttl }),
             text,
-            client_metadata: Some(client_metadata),
+            client_metadata: (!client_metadata.is_empty()).then_some(client_metadata),
             access_programs: None,
             request_country: Default::default(),
         };
@@ -1658,12 +1654,17 @@ impl ModelClient {
         parent_routing_affinity: Option<&codex_http_client::ChatGptRoutingAffinity>,
         reauth: bool,
     ) -> std::result::Result<ApiWebSocketConnection, ApiError> {
-        let mut headers = self.build_websocket_headers(responses_metadata).await;
+        let include_internal = self.state.provider.include_internal_metadata(&api_provider);
+        let mut headers = self
+            .build_websocket_headers(responses_metadata, include_internal)
+            .await;
         headers.extend(responses_headers.clone());
-        if auth_context.auth_header_attached {
-            add_responses_installation_id(&mut headers, &api_provider, responses_metadata);
+        if include_internal {
+            if auth_context.auth_header_attached {
+                add_responses_installation_id(&mut headers, &api_provider, responses_metadata);
+            }
+            inject_span_w3c_trace_headers(&tracing::Span::current(), &mut headers);
         }
-        inject_span_w3c_trace_headers(&tracing::Span::current(), &mut headers);
         if let Some(affinity) = parent_routing_affinity {
             let uri = api_provider
                 .websocket_url_for_path(RESPONSES_PATH)
@@ -1697,7 +1698,11 @@ impl ModelClient {
             .connect(
                 http_client_factory,
                 headers,
-                codex_login::default_client::default_headers(),
+                if include_internal {
+                    codex_login::default_client::default_headers()
+                } else {
+                    codex_login::default_client::external_provider_headers()
+                },
                 /*turn_state*/ None,
                 Some(websocket_telemetry),
             ),
@@ -1762,12 +1767,23 @@ impl ModelClient {
     async fn build_websocket_headers(
         &self,
         responses_metadata: &CodexResponsesMetadata,
+        include_internal: bool,
     ) -> ApiHeaderMap {
         let mut headers = build_responses_headers(
-            self.state.beta_features_header.as_deref(),
+            self.state
+                .beta_features_header
+                .as_deref()
+                .filter(|_| include_internal),
             self.usage_attribution_policy,
             /*turn_state*/ None,
         );
+        headers.insert(
+            OPENAI_BETA_HEADER,
+            HeaderValue::from_static(RESPONSES_WEBSOCKETS_V2_BETA_HEADER_VALUE),
+        );
+        if !include_internal {
+            return headers;
+        }
         add_originator_header(&mut headers, self.state.originator.as_str());
         if let Ok(header_value) = HeaderValue::from_str(&responses_metadata.thread_id) {
             headers.insert("x-client-request-id", header_value);
@@ -1783,10 +1799,6 @@ impl ModelClient {
         if let Some(header_value) = self.generate_attestation_header_for().await {
             headers.insert(X_OAI_ATTESTATION_HEADER, header_value);
         }
-        headers.insert(
-            OPENAI_BETA_HEADER,
-            HeaderValue::from_static(RESPONSES_WEBSOCKETS_V2_BETA_HEADER_VALUE),
-        );
         if self.state.include_timing_metrics {
             headers.insert(
                 X_RESPONSESAPI_INCLUDE_TIMING_METRICS_HEADER,
@@ -1840,33 +1852,39 @@ impl<'a> ResponsesHttpExecutor<'a> {
         responses_metadata: &CodexResponsesMetadata,
         compression: Compression,
         use_responses_lite: bool,
+        include_internal: bool,
     ) -> ApiResponsesOptions {
+        let mut headers = build_responses_headers(
+            self.client
+                .state
+                .beta_features_header
+                .as_deref()
+                .filter(|_| include_internal),
+            self.client.usage_attribution_policy,
+            Some(turn_state),
+        );
+        if include_internal {
+            add_originator_header(&mut headers, self.client.state.originator.as_str());
+            headers.extend(
+                self.client
+                    .build_responses_compatibility_headers(responses_metadata),
+            );
+            if let Some(header_value) = self.client.generate_attestation_header_for().await {
+                headers.insert(X_OAI_ATTESTATION_HEADER, header_value);
+            }
+        }
+        add_responses_lite_header(&mut headers, use_responses_lite);
+        if self.client.state.provider.info().is_github_copilot()
+            && let Ok(request_id) = HeaderValue::from_str(&uuid::Uuid::new_v4().to_string())
+        {
+            headers.insert("X-Request-Id", request_id);
+        }
         ApiResponsesOptions {
-            session_id: Some(self.client.responses_session_id(responses_metadata)),
-            thread_id: Some(responses_metadata.thread_id.to_string()),
-            session_source: Some(self.client.state.session_source.clone()),
-            extra_headers: {
-                let mut headers = build_responses_headers(
-                    self.client.state.beta_features_header.as_deref(),
-                    self.client.usage_attribution_policy,
-                    Some(turn_state),
-                );
-                add_originator_header(&mut headers, self.client.state.originator.as_str());
-                headers.extend(
-                    self.client
-                        .build_responses_compatibility_headers(responses_metadata),
-                );
-                if let Some(header_value) = self.client.generate_attestation_header_for().await {
-                    headers.insert(X_OAI_ATTESTATION_HEADER, header_value);
-                }
-                add_responses_lite_header(&mut headers, use_responses_lite);
-                if self.client.state.provider.info().is_github_copilot()
-                    && let Ok(request_id) = HeaderValue::from_str(&uuid::Uuid::new_v4().to_string())
-                {
-                    headers.insert("X-Request-Id", request_id);
-                }
-                headers
-            },
+            session_id: include_internal
+                .then(|| self.client.responses_session_id(responses_metadata)),
+            thread_id: include_internal.then(|| responses_metadata.thread_id.to_string()),
+            session_source: include_internal.then(|| self.client.state.session_source.clone()),
+            extra_headers: headers,
             compression,
             tool_results: Vec::new(),
             turn_state: Some(Arc::clone(turn_state)),
@@ -2230,7 +2248,8 @@ impl ResponsesHttpExecutor<'_> {
                 pending_retry,
             )
             .map_err(|error| self.client.state.provider.map_api_error(error))?;
-            let include_installation_id = request_auth_context.auth_header_attached;
+            let include_installation_id =
+                include_internal && request_auth_context.auth_header_attached;
             let (request_telemetry, sse_telemetry) = ModelClientSession::build_streaming_telemetry(
                 session_telemetry,
                 request_auth_context,
@@ -2244,6 +2263,7 @@ impl ResponsesHttpExecutor<'_> {
                     responses_metadata,
                     compression,
                     model_info.use_responses_lite,
+                    include_internal,
                 )
                 .await;
 
@@ -2322,10 +2342,12 @@ impl ResponsesHttpExecutor<'_> {
                 &thread_id,
                 &model_info.slug,
                 kind,
-                &mut request.client_metadata,
+                include_internal.then_some(&mut request.client_metadata),
             );
             let inference_trace_attempt = inference_trace.start_attempt();
-            inference_trace_attempt.add_request_headers(&mut options.extra_headers);
+            if include_internal {
+                inference_trace_attempt.add_request_headers(&mut options.extra_headers);
+            }
             if let Some(input) = tool_metadata::bounded_input(&request, &request.input) {
                 if let Some(recorder) = &self.client.executed_tool_calls {
                     recorder.invalidate_wire_inventory_loss(&request.input, &input);
@@ -2679,7 +2701,7 @@ impl ModelClientSession {
                 generate: if warmup { Some(false) } else { None },
                 client_metadata: response_create_client_metadata(
                     Some(client_metadata),
-                    request_trace.as_ref(),
+                    request_trace.as_ref().filter(|_| include_internal),
                 ),
                 ..ResponseCreateWsRequest::from(request.as_ref())
             };
@@ -2697,10 +2719,12 @@ impl ModelClientSession {
                 &thread_id,
                 &model_info.slug,
                 kind,
-                &mut ws_payload.client_metadata,
+                include_internal.then_some(&mut ws_payload.client_metadata),
             );
             let mut ws_request = ResponsesWsRequest::ResponseCreate(ws_payload);
-            stamp_ws_stream_request_start_ms(&mut ws_request);
+            if include_internal {
+                stamp_ws_stream_request_start_ms(&mut ws_request);
+            }
             let ResponsesWsRequest::ResponseCreate(payload) = &ws_request;
             let bounded_input = tool_metadata::bounded_input(&ws_request, payload.input);
             if let Some(input) = bounded_input.as_deref() {

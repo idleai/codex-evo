@@ -149,7 +149,7 @@ impl ToolExecutor for HistoryTool {
                 let meta = with_mcp_tool_call_ids_meta(
                     Some(json!({"callId": call.call_id, "_codex_apps": apps_meta})),
                     &parent.thread_id.to_string(),
-                    &parent.session_id().to_string(),
+                    Some(&parent.session_id().to_string()),
                     /*originating_call*/ None,
                 );
                 let limit = prepared

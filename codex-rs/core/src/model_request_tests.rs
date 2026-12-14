@@ -93,7 +93,7 @@ fn contributor_metadata_preserves_core_fields_and_existing_values() {
             "thread",
             "model",
             ModelRequestKind::Generation,
-            &mut metadata
+            Some(&mut metadata)
         )
         .is_empty()
     );

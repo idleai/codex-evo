@@ -30,7 +30,7 @@ pub(crate) fn prepare(
     thread_id: &str,
     model: &str,
     kind: ModelRequestKind,
-    metadata: &mut Option<HashMap<String, String>>,
+    mut metadata: Option<&mut Option<HashMap<String, String>>>,
 ) -> Vec<Box<dyn ModelResponseInterceptor>> {
     contributors
         .iter()
@@ -42,7 +42,7 @@ pub(crate) fn prepare(
                 client_metadata: &mut additions,
                 model,
             });
-            if let Some(additions) = additions {
+            if let (Some(metadata), Some(additions)) = (metadata.as_deref_mut(), additions) {
                 for (key, value) in crate::responses_metadata::filter_extra_metadata(additions) {
                     if key != "parent_response_id" {
                         metadata.get_or_insert_default().entry(key).or_insert(value);

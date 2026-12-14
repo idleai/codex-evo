@@ -16,25 +16,22 @@ fn launch_counts_redact_dynamic_names_and_deduplicate_keys() {
     .unwrap();
     let mut keys = Vec::new();
     let mut launches = 0;
-    usage.record(
-        /*analytics_enabled*/ None,
-        "resume",
-        "auto_start",
-        |_, tags| {
-            assert!(tags.contains(&("sole_daemon_exclusion", "auto_start")));
-            if let Some((_, key)) = tags.iter().find(|(name, _)| *name == "key") {
-                keys.push(key.to_string());
-            } else {
-                launches += 1;
-            }
-        },
-    );
+    usage.record(Some(true), "resume", "auto_start", |_, tags| {
+        assert!(tags.contains(&("sole_daemon_exclusion", "auto_start")));
+        if let Some((_, key)) = tags.iter().find(|(name, _)| *name == "key") {
+            keys.push(key.to_string());
+        } else {
+            launches += 1;
+        }
+    });
     assert_eq!(launches, 1);
     assert_eq!(keys, ["mcp_servers._.env._", "model"]);
     assert_eq!(usage.explicit_entries(), 3);
-    usage.record(Some(false), "resume", "auto_start", |_, _| {
-        panic!("analytics opt-out must suppress all override metrics");
-    });
+    for analytics_enabled in [None, Some(false)] {
+        usage.record(analytics_enabled, "resume", "auto_start", |_, _| {
+            panic!("override metrics require an explicit analytics opt-in");
+        });
+    }
 }
 
 #[test]

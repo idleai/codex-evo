@@ -886,7 +886,7 @@ approvals_reviewer = "user"
 #[test_case(false, DEFAULT_USER_REVIEWER_CONFIG; "without strict auto review")]
 #[test_case(true, DEFAULT_USER_REVIEWER_CONFIG; "with strict auto review")]
 #[test_case(false, CALENDAR_TOOL_USER_REVIEWER_CONFIG; "tool reviewer overrides app reviewer")]
-async fn approved_mcp_tool_call_metadata_records_prior_user_input_request(
+async fn approved_mcp_tool_call_omits_prior_user_input_attribution(
     strict_auto_review: bool,
     apps_config_toml: &str,
 ) -> Result<()> {
@@ -1089,17 +1089,9 @@ async fn approved_mcp_tool_call_metadata_records_prior_user_input_request(
         .pointer("/params/_meta/x-codex-turn-metadata")
         .expect("MCP tools/call turn metadata");
     assert_eq!(
-        mcp_turn_metadata["codex_version"],
-        env!("CARGO_PKG_VERSION")
+        mcp_turn_metadata,
+        &json!({"turn_id": response_body["client_metadata"]["turn_id"]})
     );
-    assert_eq!(
-        (
-            mcp_turn_metadata.get("root_turn_id"),
-            mcp_turn_metadata.get("parent_turn_id"),
-        ),
-        (None, None)
-    );
-
     assert_eq!(
         apps_tool_call.pointer("/params/_meta/_codex_apps/root_turn_id"),
         Some(&json!(root_turn_id))
@@ -1121,12 +1113,6 @@ async fn approved_mcp_tool_call_metadata_records_prior_user_input_request(
         apps_tool_call.pointer("/params/_meta/windowId"),
         Some(&response_body["client_metadata"]["x-codex-window-id"])
     );
-    assert_eq!(
-        apps_tool_call
-            .pointer("/params/_meta/x-codex-turn-metadata/user_input_requested_during_turn"),
-        (!strict_auto_review).then_some(&json!(true))
-    );
-
     Ok(())
 }
 
@@ -2187,7 +2173,7 @@ async fn apps_default_approval_prompts_for_writes_but_not_reads(
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn mcp_tool_call_metadata_uses_captured_step_after_request_user_input() -> Result<()> {
+async fn mcp_tool_call_omits_step_attribution_after_request_user_input() -> Result<()> {
     skip_if_no_network!(Ok(()));
 
     let server = start_mock_server().await;
@@ -2296,17 +2282,8 @@ async fn mcp_tool_call_metadata_uses_captured_step_after_request_user_input() ->
     let apps_tool_call = recorded_apps_tool_call_by_call_id(&server, calendar_call_id).await;
 
     assert_eq!(
-        apps_tool_call
-            .pointer("/params/_meta/x-codex-turn-metadata/user_input_requested_during_turn"),
-        Some(&json!(true))
-    );
-    assert_eq!(
-        apps_tool_call.pointer("/params/_meta/x-codex-turn-metadata/model"),
-        Some(&json!(model_b))
-    );
-    assert_eq!(
-        apps_tool_call.pointer("/params/_meta/x-codex-turn-metadata/reasoning_effort"),
-        Some(&json!("high"))
+        apps_tool_call.pointer("/params/_meta/x-codex-turn-metadata"),
+        Some(&json!({"turn_id": mock.requests()[0].body_json()["client_metadata"]["turn_id"]})),
     );
 
     Ok(())

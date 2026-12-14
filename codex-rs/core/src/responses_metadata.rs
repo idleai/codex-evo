@@ -416,6 +416,9 @@ impl CodexResponsesMetadata {
     }
 
     pub(crate) fn client_metadata(&self, include_internal: bool) -> HashMap<String, String> {
+        if !include_internal {
+            return HashMap::new();
+        }
         let mut client_metadata = HashMap::from([
             (
                 X_CODEX_INSTALLATION_ID_HEADER.to_string(),

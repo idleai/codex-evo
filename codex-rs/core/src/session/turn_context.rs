@@ -1441,7 +1441,9 @@ impl Session {
             .and_then(|environment| environment.cwd().to_abs_path().ok())
             .unwrap_or_else(|| session_configuration.cwd().clone());
         // TODO(anp): Collect Git metadata for each selected repository.
-        let git_enrichment_cwd = if git_enrichment_policy == GitEnrichmentPolicy::Fresh {
+        let git_enrichment_cwd = if git_enrichment_policy == GitEnrichmentPolicy::Fresh
+            && per_turn_config.model_provider.include_internal_metadata
+        {
             turn_environments.single_local_environment_cwd()
         } else {
             None

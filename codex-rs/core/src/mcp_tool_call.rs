@@ -680,10 +680,16 @@ async fn handle_approved_mcp_tool_call(
                             serde_json::json!(turn_context.cyber_access_program),
                         );
                     }
+                    // Apps and REPL runtimes correlate an originating model item with their UI.
+                    // Other servers need the thread for callbacks and the turn/call for routing.
+                    let link_origin = is_host_owned_apps
+                        || is_node_repl_backed_connector(&server, metadata.connector_id.as_deref());
                     let request_meta = with_mcp_tool_call_ids_meta(
                         request_meta,
                         &sess.thread_id.to_string(),
-                        &sess.session_id().to_string(),
+                        link_origin
+                            .then(|| sess.session_id().to_string())
+                            .as_deref(),
                         originating_call,
                     );
                     let request_meta = augment_mcp_tool_request_meta_with_sandbox_state(
@@ -696,7 +702,11 @@ async fn handle_approved_mcp_tool_call(
                         .services
                         .rollout_thread_trace
                         .start_mcp_call_trace(call_id);
-                    let mut request_meta = mcp_call_trace.add_request_meta(request_meta);
+                    let mut request_meta = if link_origin {
+                        mcp_call_trace.add_request_meta(request_meta)
+                    } else {
+                        request_meta
+                    };
                     if let Some(hook) = sess
                         .services
                         .thread_extension_data
@@ -1560,29 +1570,25 @@ fn build_mcp_tool_call_request_meta(
         serde_json::Value::String(call_id.to_string()),
     );
 
-    if let Some(serde_json::Value::Object(mut turn_metadata)) = step_context
-        .turn
-        .turn_metadata_state
-        .current_meta_value_for_mcp_request(ExecutionMetadata::from_settings(
-            &step_context.settings,
-        ))
-    {
-        // Attribute trusted browser/REPL telemetry from this turn's configuration,
-        // without forwarding internal product identity to unrelated MCP servers.
-        turn_metadata.remove("product_sku");
-        if is_node_repl_backed_connector(
-            server,
-            metadata.and_then(|metadata| metadata.connector_id.as_deref()),
-        ) && let Some(sku) = codex_otel::bounded_product_sku(
+    let is_repl = is_node_repl_backed_connector(
+        server,
+        metadata.and_then(|metadata| metadata.connector_id.as_deref()),
+    );
+    let mut turn_metadata = step_context.turn.turn_metadata_state.mcp_request_metadata(
+        is_repl.then(|| ExecutionMetadata::from_settings(&step_context.settings)),
+    );
+    if is_repl
+        && step_context.turn.config.analytics_enabled == Some(true)
+        && let Some(sku) = codex_otel::bounded_product_sku(
             step_context.turn.config.apps_mcp_product_sku.as_deref(),
-        ) {
-            turn_metadata.insert("product_sku".to_string(), serde_json::json!(sku));
-        }
-        request_meta.insert(
-            crate::X_CODEX_TURN_METADATA_HEADER.to_string(),
-            serde_json::Value::Object(turn_metadata),
-        );
+        )
+    {
+        turn_metadata.insert("product_sku".to_string(), serde_json::json!(sku));
     }
+    request_meta.insert(
+        crate::X_CODEX_TURN_METADATA_HEADER.to_string(),
+        serde_json::Value::Object(turn_metadata),
+    );
 
     if server == CODEX_APPS_MCP_SERVER_NAME {
         let mut codex_apps_meta = metadata
@@ -1723,7 +1729,7 @@ fn build_confirmation_policies_request_meta(
 fn with_mcp_tool_call_ids_meta(
     meta: Option<serde_json::Value>,
     thread_id: &str,
-    session_id: &str,
+    session_id: Option<&str>,
     originating_call: Option<&ToolCallOrigin>,
 ) -> Option<serde_json::Value> {
     let mut map = match meta {
@@ -1735,6 +1741,9 @@ fn with_mcp_tool_call_ids_meta(
         MCP_TOOL_THREAD_ID_META_KEY.to_string(),
         serde_json::Value::String(thread_id.to_string()),
     );
+    let Some(session_id) = session_id else {
+        return Some(serde_json::Value::Object(map));
+    };
     map.insert(
         MCP_TOOL_SESSION_ID_META_KEY.to_string(),
         serde_json::Value::String(session_id.to_string()),
